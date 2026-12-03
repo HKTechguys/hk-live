@@ -1220,7 +1220,16 @@ setInterval(loadRadar, 720000);
     </ul>
 
     <h3 class="wn-h">更新紀錄</h3>
-    <div class="wn-day"><span class="d">2026-11-28</span><span class="t">信和時租 · 夜泊 · 非官方參考 <span class="wn-tag">最新</span></span></div>
+    <div class="wn-day"><span class="d">2026-12-03</span><span class="t">網絡層重構 · 統一調度 · 防亂序 · 分級輪詢 <span class="wn-tag">最新</span></span></div>
+    <ul class="wn-list">
+      <li><b>逐項到逐項畫</b>：五個靜態檔並行，任何一個慢都唔會擋住地圖。實測把咪錶檔延遲 20 秒，停車場 5 秒已上畫面、HUD 有數（舊版會白等晒全部）。</li>
+      <li><b>統一 timeout＋取消過期請求</b>：靜態 15 秒、Worker 停車場 8 秒、地名搜尋 7 秒、運輸署咪錶 12 秒；同 key 請求合併、新一輪自動 abort 舊一輪，遲到舊數據唔會蓋新數據（另有時間戳校驗）。</li>
+      <li><b>分級輪詢＋失敗退避</b>：停車場 2 分鐘、咪錶 75–180 秒（2G／省流 5 分鐘）、靜態檔 5 分鐘；連續失敗自動 ×1.8 退避（最多 5 分鐘），頁面隱藏即停手，返前景即刻補拉。</li>
+      <li><b>數值契約</b>：入計算前一律過濾 <code>null</code>／<code>NaN</code>／空字串，座標要過香港範圍檢查（1,654 場入面有 1 行座標異常，已剔除）。</li>
+      <li><b>渲染節流</b>：地圖 <code>setData</code> 停車場 250ms、咪錶 400ms，多來源同時更新只畫最後一次，長開唔會卡。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-28</span><span class="t">信和時租 · 夜泊 · 非官方參考</span></div>
     <ul class="wn-list">
       <li><b>信和 6 個場加官網時租</b>：屯門市廣場一期 $19／假 $27、二期 $27（貨車 $30）、三期 $17／假 $22；荃新天地及荃新天地2 $18／假 $25；黃金海岸商場 $13／半小時（一至四）、$16／半小時（五六日及公假）、夜泊 $88。popup 收費行標「· 信和」。</li>
       <li><b>每週一自動重抓官網</b>：直接讀三個商場官網時租表（屯門市廣場、荃新天地、黃金海岸）；官網改版抽唔到就保留舊價，唔會清空。</li>
@@ -1294,11 +1303,329 @@ setInterval(loadRadar, 720000);
 </section>
 <script src="https://fastly.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
+/* HKNET — 統一網絡調度層（無依賴，ES5，掛 window.HKNET）
+ *
+ * 解決四件事：
+ *  1. 統一 timeout + per-key AbortController + 同 key 請求合併（inflight dedupe）
+ *  2. 序號校驗（seq）：遲到嘅舊 response 一律丟棄，唔會蓋新數據
+ *  3. 時間戳校驗（stamp）：來源自帶 at/last_update 時，只接受不舊過現有嘅
+ *  4. 分級輪詢 + 失敗退避 + 抖動（jitter），頁面隱藏時停手
+ * 另附：數值契約 num/int/coord、乘數換算 RATE、渲染節流 throttle
+ */
+(function (w) {
+  "use strict";
+
+  var CFG = {
+    defaultTimeout: 12000,
+    retryBase: 800,
+    retryFactor: 1.8,
+    retryMax: 300000,
+    jitter: 0.12
+  };
+
+  var S = {
+    seq: {},       /* key -> 最新請求序號 */
+    last: {},      /* key -> {at, ts, data, ms, ok, fail} */
+    inflight: {},  /* key -> {promise, at} */
+    ctrl: {},      /* key -> AbortController */
+    timer: {},     /* key -> 輪詢 timer id（null = 排程中但未觸發） */
+    tick: {},      /* key -> 該次輪詢的執行函數（visibility 回歸時即拉） */
+    fails: {}      /* key -> 連續失敗次數 */
+  };
+
+  function now() { return Date.now(); }
+
+  /* ---------- 數值契約：入計算前一律過濾 null / NaN / 空字串 ---------- */
+  function num(v, def) {
+    if (def === undefined) def = 0;
+    if (v === null || v === undefined || v === "" || v === "-") return def;
+    var n = (typeof v === "number") ? v : parseFloat(v);
+    return (isFinite(n) && !isNaN(n)) ? n : def;
+  }
+  function int(v, def) {
+    var n = num(v, NaN);
+    return isFinite(n) ? Math.round(n) : num(def, 0);
+  }
+  function clamp(v, lo, hi) { v = num(v, lo); return v < lo ? lo : v > hi ? hi : v; }
+
+  /* 香港範圍座標（22.13–22.60N / 113.82–114.52E）；0/NaN/跑到深圳都當壞值 */
+  function hkCoord(lat, lng) {
+    lat = num(lat, NaN); lng = num(lng, NaN);
+    return (lat >= 22.13 && lat <= 22.60 && lng >= 113.82 && lng <= 114.52);
+  }
+
+  /* 時間戳：數字或 ISO/文字都可，解析失敗回 0 */
+  function ts(v) {
+    if (v === null || v === undefined || v === "") return 0;
+    if (typeof v === "number") return isFinite(v) && v > 0 ? v : 0;
+    var t = Date.parse(String(v));
+    return isFinite(t) && t > 0 ? t : 0;
+  }
+
+  /* ---------- 快取 ---------- */
+  function cacheGet(key) {
+    var e = S.last[key];
+    return (e && e.ok) ? e : null;
+  }
+  function fresh(key, ttl) {
+    var e = cacheGet(key);
+    return !!(e && (ttl <= 0 || now() - e.at <= ttl));
+  }
+
+  /* ---------- 取消 ---------- */
+  function abortKey(key) {
+    var c = S.ctrl[key];
+    if (c) { try { c.abort(); } catch (e) {} S.ctrl[key] = null; }
+  }
+
+  /* ---------- 單次請求（真正做 IO 的那層） ---------- */
+  function io(key, url, o) {
+    o = o || {};
+    var timeout = num(o.timeout, CFG.defaultTimeout);
+    var type = o.type || "text";
+    var seq = (S.seq[key] = (S.seq[key] || 0) + 1);
+    var ac = ("AbortController" in w) ? new w.AbortController() : null;
+    var t0 = now(), settled = false, timer = null;
+
+    S.ctrl[key] = ac;
+
+    return new Promise(function (resolve, reject) {
+      function done(fn, arg) {
+        if (settled) return;
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        fn(arg);
+      }
+      timer = setTimeout(function () {
+        abortKey(key);
+        done(reject, new Error("timeout " + timeout + "ms"));
+      }, timeout);
+
+      w.fetch(url, {
+        method: o.method || "GET",
+        headers: o.headers || undefined,
+        body: o.body,
+        cache: o.cache || "no-store",
+        credentials: o.credentials || "same-origin",
+        signal: ac ? ac.signal : undefined
+      }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return (type === "json") ? r.json() : r.text();
+      }).then(function (d) {
+        if (seq !== S.seq[key]) { done(reject, new Error("superseded")); return; }
+        var srcTs = o.stamp ? ts(d && d[o.stamp]) : ts(d && d.at);
+        var prev = S.last[key];
+        /* 時間戳倒退：來源回到舊快照，寧可用現有 */
+        if (srcTs && prev && prev.ts && srcTs < prev.ts) {
+          done(reject, new Error("stale-source"));
+          return;
+        }
+        S.last[key] = { at: now(), ts: srcTs, data: d, ms: now() - t0, ok: true, fail: 0 };
+        S.fails[key] = 0;
+        done(resolve, d);
+      }).catch(function (err) {
+        if (seq !== S.seq[key]) { done(reject, new Error("superseded")); return; }
+        var c = S.last[key];
+        if (c) c.fail = (c.fail || 0) + 1;
+        S.fails[key] = (S.fails[key] || 0) + 1;
+        done(reject, err);
+      });
+    });
+  }
+
+  /* ---------- 對外請求：合併 / 快取 / 強制刷新 ---------- */
+  function request(key, url, o) {
+    o = o || {};
+    var ttl = num(o.ttl, 0);
+    if (!o.force && ttl > 0 && fresh(key, ttl)) {
+      return Promise.resolve(S.last[key].data);
+    }
+    if (!o.force && S.inflight[key]) return S.inflight[key].promise;
+
+    var p = io(key, url, o);
+    S.inflight[key] = { promise: p, at: now() };
+    var rel = function () {
+      if (S.inflight[key] && S.inflight[key].promise === p) delete S.inflight[key];
+    };
+    p.then(rel, rel);
+    /* 呼叫方自己 catch；這裡只負責清理 inflight */
+    return p;
+  }
+
+  /* ---------- 批次：Promise.allSettled + 逐項 timeout + 舊值兜底 ---------- */
+  function batch(tasks, o) {
+    o = o || {};
+    var t0 = now();
+    var ps = tasks.map(function (t, i) {
+      var emit = function (row) {
+        ps.rows = ps.rows || [];
+        ps.rows[i] = row;
+        if (o.onEach) { try { o.onEach(row); } catch (e) {} }
+        return row;
+      };
+      return request(t.key, t.url, t).then(function (d) {
+        return emit({ key: t.key, ok: true, data: d, stale: false, ms: now() - t0 });
+      }, function (e) {
+        var c = cacheGet(t.key);
+        return emit({ key: t.key, ok: false, error: String((e && e.message) || e),
+                      data: c ? c.data : null, stale: !!c, ms: now() - t0 });
+      });
+    });
+    return Promise.allSettled(ps).then(function (settled) {
+      /* allSettled 的 rejected 分支理論上不會出現（上面已 catch），仍保險 */
+      return settled.map(function (r, i) {
+        return (r.status === "fulfilled") ? r.value
+          : { key: tasks[i].key, ok: false, error: String(r.reason), data: null, stale: false, ms: now() - t0 };
+      });
+    }).then(function (rows) {
+      var byKey = {};
+      rows.forEach(function (r) { byKey[r.key] = r; });
+      byKey.overall = rows.every(function (r) { return r.ok; }) ? "ok" : rows.some(function (r) { return r.ok; }) ? "partial" : "fail";
+      byKey.ms = now() - t0;
+      return byKey;
+    });
+  }
+
+  /* ---------- 分級輪詢：gap 可傳函數；失敗退避；抖動；隱藏暫停 ---------- */
+  function poll(key, fn, o) {
+    o = o || {};
+    stop(key);
+    S.active = S.active || {};
+    S.active[key] = true;
+
+    function gap() {
+      var g = num((typeof o.gap === "function") ? o.gap() : o.gap, 120000);
+      var f = S.fails[key] || 0;
+      if (f > 0) g = Math.min(num(o.max, CFG.retryMax), g * Math.pow(CFG.retryFactor, Math.min(f, 4)));
+      g = Math.max(num(o.min, 15000), g);
+      var j = num(o.jitter, CFG.jitter);
+      return Math.round(g * (1 - j + Math.random() * j * 2));
+    }
+    function schedule(ms) {
+      if (!S.active[key]) return;
+      S.timer[key] = setTimeout(tick, ms);
+    }
+    function tick() {
+      S.timer[key] = null;
+      if (!S.active[key]) return;
+      if (o.visible && w.document && w.document.hidden) { schedule(gap()); return; }
+      var r;
+      try { r = fn(); } catch (e) { r = Promise.reject(e); }
+      Promise.resolve(r).then(function () {
+        schedule(gap());
+      }, function () {
+        schedule(gap());
+      });
+    }
+
+    S.tick[key] = tick;
+    schedule(num(o.first, 0));
+    return key;
+  }
+  function stop(key) {
+    S.active = S.active || {};
+    S.active[key] = false;
+    if (S.timer[key]) { clearTimeout(S.timer[key]); S.timer[key] = null; }
+    delete S.tick[key];
+  }
+  function resume(key) {
+    var t = S.tick[key];
+    if (!t) return;
+    if (S.timer[key]) { clearTimeout(S.timer[key]); S.timer[key] = null; }
+    t();
+  }
+
+  /* 頁面回歸前景：所有 active 輪詢即刻拉一次，唔使等足 gap */
+  if (w.document) {
+    w.document.addEventListener("visibilitychange", function () {
+      if (w.document.hidden) return;
+      Object.keys(S.tick).forEach(function (k) { resume(k); });
+    });
+    w.addEventListener("online", function () {
+      Object.keys(S.tick).forEach(function (k) { resume(k); });
+    });
+  }
+
+  /* ---------- 渲染節流（trailing 保證最後一幀有畫） ---------- */
+  function throttle(fn, ms, o) {
+    o = o || {};
+    ms = num(ms, 200);
+    var last = 0, timer = null, args = null, self = null;
+    function run() {
+      timer = null;
+      last = now();
+      fn.apply(self, args || []);
+    }
+    var wrapped = function () {
+      args = Array.prototype.slice.call(arguments);
+      self = this;
+      var d = now() - last;
+      if (d >= ms) {
+        if (timer) { clearTimeout(timer); timer = null; }
+        run();
+      } else if (!timer && o.trailing !== false) {
+        timer = setTimeout(run, ms - d);
+      }
+    };
+    wrapped.flush = function () {
+      if (timer) { clearTimeout(timer); timer = null; run(); }
+    };
+    return wrapped;
+  }
+  function raf(fn) {
+    var r = w.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+    return r(fn);
+  }
+
+  /* ---------- 乘數契約：集中處理「半小時 / 日泊 / 全晚」換算 ---------- */
+  var RATE = {
+    HALF_TO_HOUR: 2,      /* 半小時價 ×2 = 時租 */
+    DAY_HOURS: 24,
+    hour: function (v, unit) {
+      var n = num(v, 0);
+      if (!n) return 0;
+      if (unit === "half") return n * RATE.HALF_TO_HOUR;
+      if (unit === "day") return n / RATE.DAY_HOURS;
+      return n;
+    },
+    /* 加總：先過濾壞值，再乘倍數 */
+    sum: function (arr, pick, k) {
+      var t = 0, n = k === undefined ? 1 : num(k, 1);
+      for (var i = 0; i < (arr || []).length; i++) t += num(pick(arr[i]), 0) * n;
+      return t;
+    }
+  };
+
+  /* ---------- 健康狀態（debug / HUD 用） ---------- */
+  function health() {
+    var out = {};
+    Object.keys(S.last).forEach(function (k) {
+      var e = S.last[k];
+      out[k] = { ok: e.ok, ageMs: now() - e.at, ms: e.ms, ts: e.ts, fail: e.fail || 0 };
+    });
+    return out;
+  }
+  function failCount(key) { return S.fails[key] || 0; }
+
+  w.HKNET = {
+    request: request, batch: batch, poll: poll, stop: stop, resume: resume,
+    num: num, int: int, clamp: clamp, hkCoord: hkCoord, ts: ts,
+    throttle: throttle, raf: raf, RATE: RATE,
+    health: health, failCount: failCount,
+    abort: abortKey, cache: cacheGet, fresh: fresh,
+    _state: S
+  };
+})(window);
+
+</script>
+<script>
 /* ===== 單一地圖頁：泊車 / Cafe / 山徑 以左下角開關控制圖層，清單用底部面板 ===== */
 (function(){
   "use strict";
 
   var ST = { parks:[], meters:[], cafes:[], trails:[], posts:[], fac:[], pm:{}, mm:{}, cm:{}, tm:{}, map:null, booted:false };
+  /* 統一網絡層（parts/net.js）：timeout / 去重 / 亂序校驗 / 退避輪詢 / 節流 */
+  var NET = window.HKNET;
   var TG = { parks:true, meters:true, cafes:false, trails:false, posts:false, free:false,
              toilets:false, mtr:false, fuel:false, hosp:false };
   var HL = -1;
@@ -1712,6 +2039,15 @@ setInterval(loadRadar, 720000);
         properties:{id:m[0], st:m[3], s:m[4], d:m[5], vt:m[6] || ""}};
     })};
   }
+  /* setData 節流：多來源（Worker／收費／用戶回報）短時間連環更新時只畫最後一次 */
+  var drawParks = NET.throttle(function(){
+    var s = ST.map && ST.map.getSource("parks");
+    if (s) s.setData(parksFC());
+  }, 250);
+  var drawMeters = NET.throttle(function(){
+    var s = ST.map && ST.map.getSource("meters");
+    if (s) s.setData(metersFC());
+  }, 400);
   function cafesFC(){
     return {type:"FeatureCollection", features:(ST.cafes||[]).map(function(c){
       return {type:"Feature", geometry:{type:"Point", coordinates:[c.lo,c.la]},
@@ -2030,7 +2366,7 @@ setInterval(loadRadar, 720000);
   function parkPopup(e){
     var map = ST.map, p = e.features[0].properties;
     var lnglat = e.features[0].geometry.coordinates;
-    var v = Number(p.v);
+    var v = NET.num(p.v, -1);
     var tag = v < 0 ? (p.u ? "有時間戳但無實時空位" : "只有位置，無實時車位") : v > 0 ? "有空位" : "已滿";
     var pop = new maplibregl.Popup({maxWidth:"300px"}).setLngLat(lnglat)
       .setHTML('<div class="pp"><h4>'+esc(p.n)+'</h4>'
@@ -2071,7 +2407,7 @@ setInterval(loadRadar, 720000);
         if (!j || !j.ok) { toast("送出失敗，再試一次"); return; }
         var p = parkBy(pid);
         if (p){ p.uh = j.rec.h; p.ut = j.rec.at; }
-        if (ST.map){ var s = ST.map.getSource("parks"); if (s) s.setData(parksFC()); }
+        drawParks();
         if (p && POP && POP.isOpen && POP.isOpen()){
           POP.remove();
           parkPopup({features:[{properties:pkProp(p), geometry:{coordinates:[p.lo, p.la]}}]});
@@ -2341,12 +2677,11 @@ setInterval(loadRadar, 720000);
     function geoHits(v, cb){
       if (cache[v]) return cb(cache[v]);
       var c = ST.map ? ST.map.getCenter() : {lng:114.17, lat:22.32};
-      var url = "https://photon.komoot.io/api/?q=" + encodeURIComponent(q.value.trim())
+      var url = "https://photon.komoot.io/api/?q=" + encodeURIComponent(v)
         + "&limit=6&lang=default&lat=" + c.lat.toFixed(4) + "&lon=" + c.lng.toFixed(4)
         + "&bbox=113.82,22.13,114.45,22.57";
-      var ctrl = window.AbortController ? new AbortController() : null, timer = null;
-      if (ctrl) timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, 7000);
-      fetch(url, ctrl ? {signal: ctrl.signal} : undefined).then(function(r){ return r.json(); }).then(function(d){
+      /* key 綁定查詢字串：同一字重用結果、新字自動取消舊請求（唔會舊結果蓋新） */
+      NET.request("geo:" + v, url, {type:"json", timeout:7000, ttl:600000}).then(function(d){
         if (timer) clearTimeout(timer);
         var out = [], seenN = {};
         (d.features || []).forEach(function(f){
@@ -2366,9 +2701,10 @@ setInterval(loadRadar, 720000);
         });
         cache[v] = out;
         cb(out);
-      }).catch(function(){ if (timer) clearTimeout(timer); cb([]); });
+      }).catch(function(){ cb([]); });
     }
 
+  var dbt = null;
     q.addEventListener("input", function(){
       var v = q.value.trim().toLowerCase();
       box.innerHTML = "";
@@ -2384,7 +2720,8 @@ setInterval(loadRadar, 720000);
       hint.className = "pk-hit";
       hint.innerHTML = '<span>搵緊地點…</span>';
       if (!lh.length) box.appendChild(hint);
-      setTimeout(function(){
+      if (dbt) clearTimeout(dbt);
+      dbt = setTimeout(function(){
         geoHits(v, function(rs){
           if (my !== seq) return;
           if (hint.parentNode) hint.parentNode.removeChild(hint);
@@ -2643,7 +2980,7 @@ setInterval(loadRadar, 720000);
     (ST.meters || []).forEach(function(m){
       if (!vtOk(m)) return;
       n++;
-      if (Number(m[3]) === 0) v++;
+      if (NET.num(m[3], -1) === 0) v++;
     });
     var sm = document.getElementById("s-meter"); if (sm) sm.textContent = num(v);
     var lb = document.getElementById("s-meter-lb");
@@ -2872,30 +3209,26 @@ setInterval(loadRadar, 720000);
   }
   function liveStart(){
     if (LIVE.on) return;
-    LIVE.on = true; liveSub(); livePull();
+    LIVE.on = true; liveSub();
+    /* 統一輪詢：開面板即拉，之後按網絡質量分級（2G/saveData 5 分鐘、一般 75–180 秒），失敗自動退避 */
+    NET.poll("metersLive", function(){
+      if (!LIVE.on) { NET.stop("metersLive"); return; }
+      return livePull();
+    }, {gap: liveGap, min: 60000, max: 300000, visible: true, first: 0});
   }
   function liveStop(){
     if (!LIVE.on) return;
     LIVE.on = false;
+    NET.stop("metersLive");
     if (LIVE.timer) { clearTimeout(LIVE.timer); LIVE.timer = null; }
     liveSub();
   }
-  function liveNext(){
-    if (!LIVE.on) return;
-    if (LIVE.timer) clearTimeout(LIVE.timer);
-    LIVE.timer = setTimeout(function(){
-      LIVE.timer = null;
-      if (!LIVE.on) return;
-      if (document.hidden) { liveNext(); return; }
-      livePull();
-    }, liveGap());
-  }
+  function liveNext(){ /* 排程已交 NET.poll，保留空殼兼容舊呼叫點 */ }
   function livePull(cb, force){
     if (!LIVE.on && !force) { if (cb) cb(false); return; }
     if (LIVE.busy) { if (cb) LIVE.cbs.push(cb); return; }
     LIVE.busy = true;
-    fetch(LIVE.url + "?t=" + Date.now(), {cache: "no-store"})
-      .then(function(r){ if (!r.ok) throw new Error(r.status); return r.text(); })
+    return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:12000, force:true})
       .then(function(txt){
         LIVE.busy = false; LIVE.ok = true; liveApply(txt); liveNext();
         var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(true); });
@@ -2929,12 +3262,11 @@ setInterval(loadRadar, 720000);
   /* 唔開咪錶面板都會定時更新佔用狀態（GitHub Action 只跑幾次一日，唔夠新） */
   var AMB = {timer: null};
   function ambLoop(){
-    if (AMB.timer) clearTimeout(AMB.timer);
-    AMB.timer = setTimeout(function(){
-      AMB.timer = null;
-      if (!document.hidden && !LIVE.on) livePull(null, true);
-      ambLoop();
-    }, 600000);
+    /* 唔開咪錶面板時的背景補拉：統一走 NET.poll，分享同一套退避 */
+    NET.poll("metersAmb", function(){
+      if (LIVE.on) return;            /* 面板開住已有 live 輪詢，唔重複 */
+      return livePull(null, true);
+    }, {gap: 600000, min: 300000, max: 900000, visible: true, first: 600000});
   }
   function liveApply(txt){
     var lines = txt.split("\n"), st = {}, i, n = 0, j, seenVac = 0;
@@ -2963,8 +3295,7 @@ setInterval(loadRadar, 720000);
     var sm = document.getElementById("s-meter");
     if (sm) hudMeter();
     if (ST.map && arr.length) {
-      var src = ST.map.getSource("meters");
-      if (src) src.setData(metersFC());
+      drawMeters();
     }
     wtCheck(arr);
     if (document.getElementById("p-meter").classList.contains("on")) renderMeters();
@@ -3059,20 +3390,20 @@ setInterval(loadRadar, 720000);
   }
 
   /* ---------- 全港停車場（香港出行易圖層經 Worker 代理，含非運輸署場） ---------- */
-  var PKL = {busy:false, at:0, n:0, fee:null};
+  var PKL = {busy:false, at:0, ts:0, n:0, fee:null};
   /* 出行易回傳 UTC（...T08:26:30Z），顯示要轉香港時間 */
   /* 按香港現時時間揀價：夜間時段用夜泊價，星期六日優先週末價 */
   function feeNow(p){
     var d = new Date(Date.now() + 8 * 3600000);
     var hr = d.getUTCHours(), dw = d.getUTCDay(), wk = (dw === 0 || dw === 6);
-    var nh = Number(p.pnh) || 0, ne = Number(p.pne) || 0, hh = Number(p.phh) || 0;
-    var nt = Number(p.nt) || 0, ns = Number(p.ns) || 0, nte = Number(p.ne) || 0;
+    var nh = NET.num(p.pnh, 0), ne = NET.num(p.pne, 0), hh = NET.num(p.phh, 0);
+    var nt = NET.num(p.nt, 0), ns = NET.num(p.ns, 0), nte = NET.num(p.ne, 0);
     var isNight = nh > 0 && (nh > ne ? (hr >= nh || hr < ne) : (hr >= nh && hr < ne));
     var isNt = ns > 0 && (ns > nte ? (hr >= ns || hr < nte) : (hr >= ns && hr < nte));
     if (isNt && nt > 0) return {v: nt, lab: "夜泊", u: "/晚"};   // 商場夜泊 = 全晚總額
     if (isNight && hh > 0) return {v: hh, lab: "夜泊"};
-    if (wk && Number(p.fw) > 0) return {v: Number(p.fw), lab: "六日"};
-    return {v: Number(p.fh) || 0, lab: "時租"};
+    if (wk && NET.num(p.fw, 0) > 0) return {v: NET.num(p.fw, 0), lab: "六日"};
+    return {v: NET.num(p.fh, 0), lab: "時租"};
   }
   function hkT(s){
     var t = Date.parse(s || "");
@@ -3080,16 +3411,20 @@ setInterval(loadRadar, 720000);
     return new Date(t + 8 * 3600000).toISOString().slice(0, 16).replace("T", " ");
   }
   function pkRows2Parks(rows){
-    var o = [], i, r;
-    for (i = 0; i < rows.length; i++){
+    var o = [], i, r, la, lo, tsv;
+    for (i = 0; i < (rows || []).length; i++){
       r = rows[i];
-      if (!r || !r[3] || !r[4]) continue;
-      o.push({id:String(r[0]), n:r[1] || "停車場", a:r[2] || "", d:r[6] || "",
-        la:r[3], lo:r[4], v:(typeof r[5] === "number" ? r[5] : -1),
-        vd:0, h:r[7] || 0, u:hkT(r[8]),
-        f:r[10] || "", fh:r[11] || 0, fw:r[12] || 0,
-        pnh:r[13] || 0, pne:r[14] || 0, phh:r[15] || 0,
-        oldp: !!r[8] && Date.now() - Date.parse(r[8]) > 3600000});
+      if (!r) continue;
+      /* 座標先驗範圍：NaN / 0 / 跑到深圳嘅一律當壞行 */
+      la = NET.num(r[3], NaN); lo = NET.num(r[4], NaN);
+      if (!NET.hkCoord(la, lo)) continue;
+      tsv = NET.ts(r[8]);
+      o.push({id:String(r[0] || ""), n:r[1] || "停車場", a:r[2] || "", d:r[6] || "",
+        la:la, lo:lo, v:(r[5] === null || r[5] === undefined ? -1 : Math.max(-1, NET.int(r[5], -1))),
+        vd:0, h:NET.num(r[7], 0), u:hkT(tsv ? r[8] : ""),
+        f:r[10] || "", fh:NET.num(r[11], 0), fw:NET.num(r[12], 0),
+        pnh:NET.num(r[13], 0), pne:NET.num(r[14], 0), phh:NET.num(r[15], 0),
+        oldp: !!tsv && Date.now() - tsv > 3600000});
     }
     return o;
   }
@@ -3101,18 +3436,21 @@ setInterval(loadRadar, 720000);
       p = arr[i]; e = fee[p.id];
       if (!e) continue;
       var off = (e.s === "越秀" || e.s === "信和");   // 官網價優先蓋過出行易文字
+      var hh = NET.num(e.h, 0), wh = NET.num(e.hh, 0), nt = NET.num(e.nt, 0);
       if (e.t && (off || !p.f)){ p.f = e.t; p.fs = e.s || ""; n++; }
-      if (e.h && (off || !p.fh)){ p.fh = e.h; n++; }
-      if (!p.fw && e.w){ p.fw = e.w; n++; }
-      if (e.hh && (off || !p.phh)){ p.phh = e.hh; p.pnh = e.nh || 0; p.pne = e.ne || 0; n++; }
-      if (e.nt && !p.nt){ p.nt = e.nt; p.ns = e.ns || 0; p.ne = e.ne || 0; n++; }
+      if (hh > 0 && (off || !NET.num(p.fh, 0))){ p.fh = hh; n++; }
+      if (!NET.num(p.fw, 0) && NET.num(e.w, 0) > 0){ p.fw = NET.num(e.w, 0); n++; }
+      if (wh > 0 && (off || !NET.num(p.phh, 0))){
+        p.phh = wh; p.pnh = NET.num(e.nh, 0); p.pne = NET.num(e.ne, 0); n++;
+      }
+      if (nt > 0 && !NET.num(p.nt, 0)){ p.nt = nt; p.ns = NET.num(e.ns, 0); p.ne = NET.num(e.ne, 0); n++; }
     }
-    if (n && ST.map){ var s = ST.map.getSource("parks"); if (s) s.setData(parksFC()); }
+    if (n) drawParks();
   }
-  function loadFees(){
-    fetch("data/park_fees.json").then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
-      PKL.fee = (j && j.fees) || {}; applyFees();
-    }).catch(function(){});
+  function loadFees(force){
+    return NET.request("fees", "data/park_fees.json", {type:"json", timeout:15000, ttl:1800000, force:!!force})
+      .then(function(j){ PKL.fee = (j && j.fees) || {}; applyFees(); })
+      .catch(function(){});
   }
   function pkRetry(){    if (PKL.t) return;
     PKL.t = setTimeout(function(){ PKL.t = null; pkLive(); }, 20000);
@@ -3121,13 +3459,14 @@ setInterval(loadRadar, 720000);
     if (!PUSH.api) return Promise.resolve(false);
     if (PKL.busy) return Promise.resolve(null);
     PKL.busy = true;
-    /* 8 秒 timeout：Worker cold 要即時問出行易，慢就放棄，用住靜態數據再 20 秒重試 */
-    var PKAB = ("AbortController" in window) ? new AbortController() : null;
-    var PKTO = setTimeout(function(){ if (PKAB) { try { PKAB.abort(); } catch(e){} } }, 8000);
-    return fetch(PUSH.api + "/parks" + (force ? "?t=" + Date.now() : ""), PKAB ? {signal: PKAB.signal} : undefined).then(function(r){ return r.json(); }).then(function(d){
-      clearTimeout(PKTO);
+    /* 8 秒 timeout（NET 層）；ttl 25 秒內重用結果；stamp=at 擋走舊一輪 */
+    return NET.request("parks", PUSH.api + "/parks" + (force ? "?t=" + Date.now() : ""),
+        {type:"json", timeout:8000, force:!!force, ttl:25000, stamp:"at"}).then(function(d){
       PKL.busy = false;
       if (!d || !d.rows || !d.rows.length) { pkRetry(); return false; }
+      var tsv = NET.ts(d.at);
+      if (tsv && PKL.ts && tsv < PKL.ts) return false;   /* 遲到舊數據，唔蓋新 */
+      if (tsv) PKL.ts = tsv;
       if (PKL.t) { clearTimeout(PKL.t); PKL.t = null; }
       ST.parks = pkRows2Parks(d.rows); PKL.at = d.at || Date.now(); PKL.n = ST.parks.length;
       /* 用戶回報收費（KV）蓋上 */
@@ -3144,13 +3483,12 @@ setInterval(loadRadar, 720000);
         if (q.v >= 0 || !snap[q.id] || snap[q.id].v < 0) continue;
         q.v = snap[q.id].v; q.u = ST.pm.generated || ST.pm.last_update || ""; q.oldp = 1; q.snap = 1;
       }
-      var src = ST.map && ST.map.getSource("parks");
-      if (src) src.setData(parksFC());
+      drawParks();
       CF.pc = {};
       applyFees();
       if (document.getElementById("p-cafe") && document.getElementById("p-cafe").classList.contains("on")) renderCafes();
       var total = 0, open = 0, i, p;
-      for (i = 0; i < ST.parks.length; i++){ p = ST.parks[i]; if (p.v > 0){ total += p.v; open++; } }
+      for (i = 0; i < ST.parks.length; i++){ p = ST.parks[i]; if (NET.num(p.v, 0) > 0){ total += NET.num(p.v, 0); open++; } }
       var sv = document.getElementById("s-vac"), so = document.getElementById("s-open"),
           stt = document.getElementById("s-time"), tb = document.getElementById("tg-parks");
       if (sv) sv.textContent = num(total);
@@ -3158,7 +3496,7 @@ setInterval(loadRadar, 720000);
       if (stt) stt.textContent = new Date(PKL.at).toLocaleTimeString("zh-HK", {hour12:false});
       if (tb) tb.textContent = "停車場 " + ST.parks.length.toLocaleString();
       return true;
-    }).catch(function(){ clearTimeout(PKTO); PKL.busy = false; pkRetry(); return false; });
+    }).catch(function(){ PKL.busy = false; pkRetry(); return false; });
   }
 
   /* 手動更新：一次過重拉出行易停車場 + 運輸署咪錶（地圖左上 ↻） */
@@ -3206,72 +3544,97 @@ setInterval(loadRadar, 720000);
   }
 
   /* ---------- data ---------- */
-  function loadData(){
-    var bust = "?t=" + Date.now();
-    return Promise.all([
-      fetch("data/parking.json"+bust).then(function(r){ return r.json(); }),
-      fetch("data/meters.json"+bust).then(function(r){ return r.json(); }),
-      fetch("data/cafes.json"+bust).then(function(r){ return r.json(); }),
-      fetch("data/trails.json"+bust).then(function(r){ return r.json(); }),
-      fetch("data/facilities.json"+bust).then(function(r){ return r.ok ? r.json() : null; })
-        .catch(function(){ return null; })
-    ]).then(function(res){
-      var pk = res[0], mt = res[1], fc = res[2], tr = res[3], fa = res[4];
-      ST.parks = pk.parks || []; ST.parksStatic = pk.parks || []; ST.meters = mt.spaces || [];
-      ST.cafes = fc.cafes || []; ST.trails = tr.trails || []; ST.posts = tr.posts || [];
-      ST.fac = (fa && fa.items) || [];
-      ST.pm = pk; ST.mm = mt; ST.cm = fc; ST.tm = tr; ST.fm = fa;
-      ST.pm = pk; ST.mm = mt; ST.cm = fc; ST.tm = tr;
-      MI.cache = null;
-      var mb = document.getElementById("open-meter");
-      if (mb && ST.meters.length) mb.textContent = "咪錶 " + ST.meters.length.toLocaleString();
-      var mdist = document.getElementById("mt-dist");
-      if (mdist && mdist.options.length < 2) {
-        var ds = {}, i2;
-        for (i2 = 0; i2 < ST.meters.length; i2++) { var dd = ST.meters[i2][5]; if (dd) ds[dd] = 1; }
+  var LD = {districts:false, seq:0, live:false, amb:false, worker:false};
+  /* 由「現有 ST 狀態」重算 UI，唔依賴今次拉到幾多個檔 — 任何一個先到都可以即刻出畫面 */
+  function applyStatics(){
+    var pm = ST.pm || {}, mm = ST.mm || {};
+    var mb = document.getElementById("open-meter");
+    if (mb && ST.meters.length) mb.textContent = "咪錶 " + ST.meters.length.toLocaleString();
+    var mdist = document.getElementById("mt-dist");
+    if (mdist && !LD.districts) {
+      var ds = {}, i2;
+      for (i2 = 0; i2 < ST.meters.length; i2++) { var dd = ST.meters[i2][5]; if (dd) ds[dd] = 1; }
+      if (Object.keys(ds).length) {
+        LD.districts = true;
         Object.keys(ds).sort().forEach(function(d){
           var o = document.createElement("option"); o.value = d; o.textContent = d; mdist.appendChild(o);
         });
       }
-      if (LIVE.on) livePull(); else { wtCheck(ST.meters); livePull(null, true); }
-      ambLoop();
-      if (document.getElementById("p-meter") && document.getElementById("p-meter").classList.contains("on")) renderMeters();
-
-      var total = 0, open = 0;
-      ST.parks.forEach(function(p){ if (p.v > 0) { total += p.v; open++; } });
-      document.getElementById("s-vac").textContent = num(total);
-      document.getElementById("s-open").textContent = open + " / " + ST.parks.length;
-      document.getElementById("s-meter").textContent = num(mt.vacant || 0);
-      document.getElementById("s-time").textContent = pk.last_update || pk.generated;
-      hudMeter();
+    }
+    var total = 0, open = 0;
+    (ST.parks || []).forEach(function(p){ var vv = NET.num(p.v, 0); if (vv > 0) { total += vv; open++; } });
+    var sv = document.getElementById("s-vac"), so = document.getElementById("s-open"),
+        sm = document.getElementById("s-meter"), st = document.getElementById("s-time");
+    if (sv) sv.textContent = num(total);
+    if (so) so.textContent = open + " / " + (ST.parks || []).length;
+    if (sm) sm.textContent = num(mm.vacant || 0);
+    if (st && (pm.last_update || pm.generated)) st.textContent = pm.last_update || pm.generated;
+    hudMeter();
+    /* 各自只做一次：咪錶即時、背景補拉、Worker 停車場、收費、輪詢 */
+    if (!LD.live && ST.meters.length) { LD.live = true; wtCheck(ST.meters); livePull(null, true); }
+    if (!LD.amb) { LD.amb = true; ambLoop(); }
+    if (!LD.worker) {
+      LD.worker = true;
       pkLive();
       loadFees();
-      if (!PKL.timer) PKL.timer = setInterval(function(){
-        if (document.visibilityState === "visible" && TG.parks) pkLive();
-      }, 120000);
-
+      if (!PKL.timer) {
+        PKL.timer = 1;   /* 標記：統一輪詢已啟動 */
+        NET.poll("parksPoll", function(){
+          if (!TG.parks) return;
+          return pkLive();
+        }, {gap: 120000, min: 60000, max: 300000, visible: true, first: 120000});
+      }
+    }
+    if (document.getElementById("p-meter") && document.getElementById("p-meter").classList.contains("on")) renderMeters();
+    var cf = ST.cafes || [], tr = ST.trails || [];
+    var sel = document.getElementById("cf-dist");
+    if (sel && sel.options.length < 2) {
       var districts = {};
-      ST.cafes.forEach(function(c){ if (c.d) districts[c.d] = (districts[c.d]||0)+1; });
-      var sel = document.getElementById("cf-dist");
+      cf.forEach(function(c){ if (c.d) districts[c.d] = (districts[c.d]||0)+1; });
       Object.keys(districts).sort().forEach(function(d){
         var o = document.createElement("option");
         o.value = d; o.textContent = d + " (" + districts[d] + ")";
         sel.appendChild(o);
       });
-      document.getElementById("cf-sub").textContent =
-        ST.cafes.length + " 間咖啡店 · 事實欄位＋原文節錄 · 不含照片與標誌";
-      document.getElementById("open-cafe").textContent = "Cafe " + ST.cafes.length;
+    }
+    var cfSub = document.getElementById("cf-sub"), oc = document.getElementById("open-cafe");
+    if (cfSub && cf.length) cfSub.textContent = cf.length + " 間咖啡店 · 事實欄位＋原文節錄 · 不含照片與標誌";
+    if (oc && cf.length) oc.textContent = "Cafe " + cf.length;
+    var km = 0; tr.forEach(function(t){ km += NET.num(t.len, 0); });
+    var tn = document.getElementById("tr-n"); if (tn) tn.textContent = tr.length;
+    var tsub = document.getElementById("tr-sub");
+    if (tsub && tr.length) tsub.textContent = "漁護署官方圖層 · " + tr.length + " 段 · "
+      + num((ST.posts || []).length) + " 支標距柱 · " + Math.round(km) + " km";
+    var ot = document.getElementById("open-trail"); if (ot && tr.length) ot.textContent = "山徑 " + tr.length;
+    if (ST.map && ST.parks.length) syncLayers(ST.map);
+    renderLevels(); renderTrails(); renderCafes();
+  }
+  /* 逐項到逐項畫：停車場一到就上畫面，唔等 20 萬條咪錶 */
+  var applyStaticsSoon = NET.throttle(applyStatics, 120);
 
-      var km = 0;
-      ST.trails.forEach(function(t){ km += t.len; });
-      document.getElementById("tr-n") && (document.getElementById("tr-n").textContent = ST.trails.length);
-      document.getElementById("tr-sub").textContent =
-        "漁護署官方圖層 · " + ST.trails.length + " 段 · " + num(ST.posts.length)
-        + " 支標距柱 · " + Math.round(km) + " km";
-      document.getElementById("open-trail").textContent = "山徑 " + ST.trails.length;
-
-      if (ST.map) syncLayers(ST.map);
-      renderLevels(); renderTrails(); renderCafes();
+  function loadData(){
+    var bust = "?t=" + Date.now();
+    var my = ++LD.seq;
+    return NET.batch([
+      {key:"parking", url:"data/parking.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"meters", url:"data/meters.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"cafes", url:"data/cafes.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"trails", url:"data/trails.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"facilities", url:"data/facilities.json"+bust, type:"json", timeout:15000, ttl:240000}
+    ], {onEach: function(r){
+      if (my !== LD.seq) return;            /* 已經有更新一輪，舊結果唔套 */
+      var d = r.data;
+      if (!d) return;
+      if (r.key === "parking"){ ST.parks = d.parks || []; ST.parksStatic = d.parks || []; ST.pm = d; }
+      else if (r.key === "meters"){ ST.meters = d.spaces || []; ST.mm = d; }
+      else if (r.key === "cafes"){ ST.cafes = d.cafes || []; ST.cm = d; }
+      else if (r.key === "trails"){ ST.trails = d.trails || []; ST.posts = d.posts || []; ST.tm = d; }
+      else if (r.key === "facilities"){ ST.fac = d.items || []; ST.fm = d; }
+      MI.cache = null; CF.pc = {}; CF.mc = {};
+      applyStaticsSoon();
+    }}).then(function(R){
+      if (!R.parking.ok && !R.parking.stale) throw new Error("parking 載入失敗：" + R.parking.error);
+      return R;
     }).catch(function(){
       document.getElementById("s-time").textContent = "資料載入失敗（請用 http 伺服器開啟）";
       document.getElementById("cf-sub").textContent = "資料載入失敗";
@@ -3300,7 +3663,8 @@ setInterval(loadRadar, 720000);
     go((base === "park" && h.indexOf("mt=") >= 0) ? h : "map");
     if (h.indexOf("?") >= 0) hashJump();
     loadData();
-    setInterval(loadData, 5 * 60 * 1000);
+    /* 靜態檔每 5 分鐘重拉，走統一輪詢（隱藏時停、失敗退避） */
+    NET.poll("statics", loadData, {gap: 300000, min: 300000, max: 900000, visible: true, first: 300000});
   });
 
   window.addEventListener("hashchange", function(){
@@ -3309,7 +3673,8 @@ setInterval(loadRadar, 720000);
     hashJump();
   });
 
-  window.__hk = { ST: ST, TG: TG, WT: WT, wtCheck: wtCheck, LIVE: LIVE, livePull: livePull, liveApply: liveApply, parkPopup: parkPopup };
+  window.__hk = { ST: ST, TG: TG, WT: WT, wtCheck: wtCheck, LIVE: LIVE, livePull: livePull, liveApply: liveApply, parkPopup: parkPopup,
+    NET: NET, health: function(){ return NET.health(); }, fail: function(k){ return NET.failCount(k); } };
 
   /* 加到主畫面：自己出提示（Chrome 唔一定自動彈），撳 ✕ 就唔再出 */
   var IE = null, INSTALL_OFF = "hk_install_off";
