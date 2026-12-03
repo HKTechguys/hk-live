@@ -1,0 +1,337 @@
+<nav class="tabbar" role="tablist" aria-label="頁面分頁">
+  <button role="tab" id="tab-now" aria-selected="false" aria-controls="p-now">即時</button>
+  <button role="tab" id="tab-map" aria-selected="true" aria-controls="p-park">地圖</button>
+  <span class="sp"></span>
+  <span class="live" id="tab-live"></span>
+</nav>
+
+<section class="tabpage on" id="p-park" role="tabpanel" aria-labelledby="tab-map">
+  <div id="map"></div>
+
+  <div class="pk-hud">
+    <div class="pk-chip"><i>停車場總空位</i><b class="g" id="s-vac">—</b></div>
+    <div class="pk-chip"><i>有空位車場</i><b class="y" id="s-open">—</b></div>
+    <div class="pk-chip"><i id="s-meter-lb">私家車位剩餘</i><b class="g" id="s-meter">—</b></div>
+    <div class="pk-chip"><i>停車場更新時間</i><b id="s-time" style="font-size:12px;font-weight:500">載入中…</b></div>
+  </div>
+
+  <div class="pk-search">
+    <input id="q" type="search" aria-label="搜尋任何地點、大廈、車場" placeholder="任何地點／大廈／商場 · 例如 旺角中心">
+    <div class="pk-results" id="results"></div>
+  </div>
+
+  <div class="pk-tools" id="layer-tools">
+    <button id="pk-fold" class="pk-fold" aria-expanded="true" aria-controls="layer-tools">▾ 收起</button>
+    <div class="pk-watch" id="pk-watch" hidden></div>
+    <button id="tg-parks" aria-pressed="true">停車場</button>
+    <button id="tg-meters" aria-pressed="true">感應咪錶</button>
+    <button id="tg-cafes" aria-pressed="false">Cafe</button>
+    <button id="tg-trails" aria-pressed="false">遠足徑</button>
+    <button id="tg-free" aria-pressed="false">只看有空位</button>
+    <button id="open-trail" class="pk-list">山徑 167</button>
+    <button id="open-meter" class="pk-list">咪錶 17,635</button>
+    <button id="open-cafe" class="pk-list">Cafe 446</button>
+    <button id="pk-fac" class="pk-fac" aria-expanded="false" aria-controls="pk-fac-sub">
+      <span class="lbl">▸ 設施</span><span class="sub">廁所 · 出口 · 油站 · 醫院</span>
+    </button>
+    <div id="pk-fac-sub" class="pk-fac-sub" hidden>
+      <button id="tg-toilets" aria-pressed="false">廁所</button>
+      <button id="tg-mtr" aria-pressed="false">地鐵出口</button>
+      <button id="tg-fuel" aria-pressed="false">油站</button>
+      <button id="tg-hosp" aria-pressed="false">醫院</button>
+    </div>
+    <button id="open-info" class="pk-list pk-info">ⓘ 功能說明</button>
+  </div>
+
+  <div class="pk-legend">
+    <span class="h">圖例</span>
+    <s style="background:#54d8c4"></s>空位充足（≥20）<br>
+    <s style="background:#ffd166"></s>緊張（5–19）<br>
+    <s style="background:#ff9f43"></s>瀕滿（1–4）<br>
+    <s style="background:#ff6b78"></s>已滿（0）<br>
+    <s style="background:#3a4757"></s>今次無讀數<br>
+    <span class="ce"></span>Cafe 咖啡店（可切換）<br>
+    <span style="color:#8fa3ad">咪錶位需 zoom ≥ 13 才顯示</span><br>
+    <button type="button" id="open-about" class="about-btn">資料來源與免責聲明</button>
+    <button type="button" id="open-whatsnew" class="about-btn">功能一覽與更新紀錄</button>
+  </div>
+
+  <div class="hk-install" id="hk-install" hidden>
+    <div class="tx"><b>加到主畫面</b><span id="hk-install-sub">一撳即開，唔使下載</span></div>
+    <button class="go" id="hk-install-go">安裝</button>
+    <button class="x" id="hk-install-x" aria-label="唔裝，關閉提示">✕</button>
+  </div>
+</section>
+
+<section class="sheet" id="p-trail">
+  <div class="sheet-head">
+    <h2>郊野公園遠足徑</h2>
+    <button class="sheet-close" data-close="p-trail">收起</button>
+  </div>
+  <div class="inner">
+    <p class="sheet-sub" id="tr-sub">載入中…</p>
+    <div class="tr-levels" id="tr-levels"></div>
+    <input id="tr-q" type="search" class="tr-q" placeholder="路線名／地區／起點，例如 麥理浩徑">
+    <div class="tr-count" id="tr-count"></div>
+    <div class="tr-list" id="tr-list"></div>
+    <div class="tr-note">
+      資料為漁護署郊野公園遠足徑官方圖層（線位、官方長度、起點終點、類型、地區）＋官方標距柱 CSV；
+      難度按官方分級（易行／普通／費力／難行／非常難行），官方未評級者列為「未列入」。
+      出發前請以漁護署公布的路況與封閉安排為準。
+    </div>
+  </div>
+</section>
+
+<section class="sheet" id="p-meter">
+  <div class="sheet-head">
+    <h2>路邊感應咪錶</h2>
+    <button class="sheet-close" data-close="p-meter">收起</button>
+  </div>
+  <div class="inner">
+    <p class="sheet-sub" id="mt-sub">載入中…</p>
+    <div class="cf-search">
+      <input id="mt-q" type="search" placeholder="街道／地區，例如 麼地道">
+      <select id="mt-dist"><option value="">全部地區</option></select>
+    </div>
+    <div class="mt-wbox" id="mt-wbox">
+      <div class="mt-whead"><b>★ 提醒清單</b><span id="mt-wsum"></span>
+        <button class="mt-wtoggle" id="mt-wtoggle" aria-expanded="true" title="收起／展開提醒清單">▾</button>
+      </div>
+      <div class="mt-wlist" id="mt-wlist"></div>
+      <div class="mt-whint" id="mt-whint">未設提醒 — 撳街道右邊「☆ 提醒」、或下面「☆ 提醒此地區」，有位就通知你。</div>
+    </div>
+    <div class="mt-pushrow">
+      <button class="mt-push" id="mt-push" aria-pressed="false">🔔 開啟背景通知（關咗網頁都收到）</button>
+    </div>
+    <div class="mt-bar">
+      <button id="mt-onlyfree" aria-pressed="false">只看現在有位</button>
+      <button id="mt-wdist" class="mt-wdist" hidden>☆ 提醒此地區</button>
+      <button id="mt-refresh" class="mt-refresh" title="即刻拉運輸署最新狀態">↻ 更新</button>
+      <span id="mt-count" class="cf-count"></span>
+    </div>
+    <div class="mt-vt" id="mt-vt"></div>
+    <div class="mt-list" id="mt-list"></div>
+    <button class="cf-more" id="mt-more" style="display:none">顯示更多街道</button>
+    <div class="cf-note">
+      按街道分組，預設按「現在空置位」多寡排序，撳街名可展開該街每個位。<br>
+      「☆ 提醒」可設整條街、整個地區或單一位；狀態由佔用中變空置即通知。<br>
+      面板開着時直連運輸署即時數據（有提醒 75 秒、其他 3 分鐘）；收起後靠每 10 分鐘更新的資料。<br>
+      預設只顯示<b>私家車</b>位（運輸署「任何車輛 A」）；貨車位、旅遊巴位私家車不可泊，要用時先撳上面嘅種類。
+    </div>
+  </div>
+</section>
+
+<section class="sheet" id="p-cafe">
+  <div class="sheet-head">
+    <h2>香港手沖咖啡地圖</h2>
+    <button class="sheet-close" data-close="p-cafe">收起</button>
+  </div>
+  <div class="inner">
+    <p class="sheet-sub" id="cf-sub">載入中…</p>
+    <div class="cf-search">
+      <input id="cf-q" type="search" aria-label="搜尋 Cafe 店名或街道" placeholder="店名／街道／地區">
+      <select id="cf-dist"><option value="">全部地區</option></select>
+      <button id="cf-park" aria-pressed="false">🅿 200 米內停車場</button>
+      <button id="cf-mt" aria-pressed="false">⏱ 200 米內咪錶</button>
+    </div>
+    <div class="cf-count" id="cf-count"></div>
+    <div class="cf-list" id="cf-list"></div>
+    <button class="cf-more" id="cf-more">顯示更多</button>
+    <div class="cf-note">
+      資料為事實欄位（店名／地址／座標／營業時間）＋原文節錄 1–2 句，每張卡連回原站。
+      <b>不含照片、不含店舖標誌</b>。營業時間以店舖公布為準，出發前請再確認。
+    </div>
+  </div>
+</section>
+
+<section class="sheet" id="p-about">
+  <div class="sheet-head">
+    <h2>資料來源與免責聲明</h2>
+    <button class="sheet-close" data-close="p-about">收起</button>
+  </div>
+  <div class="inner">
+    <p class="about-p">資料由政府公開資料提供,以停車場實際為準。本手機應用程式資料只供參考之用,並不保證所列資料的準確性及可靠性。</p>
+    <p class="about-p">如你使用有關資料而引致任何損失,汽車台概不承擔任何責任。</p>
+    <p class="about-sub">資料來源：香港出行易（hkemobility.gov.hk）DRSS 停車場圖層、運輸署實時車位、領展／港鐵／信和公布收費、第三方參考價（標「非官方」）、用戶回報收費，以及漁護署山徑圖層。</p>
+  </div>
+</section>
+
+<section class="sheet" id="p-whatsnew">
+  <div class="sheet-head">
+    <h2>功能一覽與更新紀錄</h2>
+    <button class="sheet-close" data-close="p-whatsnew">收起</button>
+  </div>
+  <div class="inner">
+    <p class="sheet-sub">HK Live 係一個免費、無廣告、唔使登入嘅香港即時地圖。下面逐項講清楚每個功能做乜、數據幾時更新、邊度睇得到。</p>
+
+    <h3 class="wn-h">① 即時天氣與雷達</h3>
+    <ul class="wn-list">
+      <li>開 App 預設落「地圖」；撳頂部「即時」tab 就見香港天文台最新天氣、警告同雷達圖，落雨前一眼睇到。</li>
+      <li>同停車場／咪錶共用同一個刷新節奏，時間戳一律顯示香港時間。</li>
+    </ul>
+
+    <h3 class="wn-h">② 全港停車場 · 1,654 個</h3>
+    <ul class="wn-list">
+      <li><b>P 釘顏色＝現時空位</b>：青（≥20）、黃（5–19）、橙（1–4）、紅（0）、灰（今次冇讀數）。</li>
+      <li>撳 P 釘會見：地址、私家車位、更新時間、<b>收費</b>、室內高度限制、複製地址、規劃路線。</li>
+      <li>數據每 2 分鐘由香港出行易拉一次；開住個站每 10 分鐘自動更新，左上 <b>↻</b> 可以即時手動拉。</li>
+      <li>「只看有空位」可過濾走已滿／冇讀數嘅場。</li>
+    </ul>
+
+    <h3 class="wn-h">③ 停車場收費（多來源）</h3>
+    <ul class="wn-list">
+      <li><b>來源</b>：香港出行易收費原文、領展 145 個場、越秀 55 個場、港鐵 6 個站場、信和 6 個商場官網價、8 個場第三方參考價（標「非官方」），加埋<b>用戶回報</b>；結構化時租共 220 個場。</li>
+      <li>營運商官網價優先於出行易原文，因為官網最準、最新；官網冇公開時租嘅場，先用第三方參考價補位，並喺 popup 標明「非官方」。</li>
+      <li><b>按現時段自動切價</b>：夜間時段顯示「夜泊參考 $X/小時」；有全晚定額嘅場（黃金海岸 $88／晚）就直接顯示「夜泊參考 $88／晚」，日間照顯示「時租參考」。</li>
+      <li><b>星期六日自動切價</b>：有六日價嘅場（164 個），逢星期六日顯示「六日參考 $X/小時」。</li>
+      <li>半小時制會換算成每小時（例：$7/半小時 → $14/小時）；「首半小時 $18、每小時 $27」會取 $27，唔會當 $18。</li>
+      <li>日泊／夜泊「套票價」（例如夜泊 $90 包一晚）<b>唔會</b>當成每小時，避免誤導。</li>
+      <li>見到價錢唔對？撳 popup 內「💰 我知價錢」即刻回報，其他人下次就睇到。</li>
+    </ul>
+
+    <h3 class="wn-h">④ 咪錶 · 20,735 個位</h3>
+    <ul class="wn-list">
+      <li>預設只顯示<b>私家車（A 類）</b>車位，避免貨車／旅遊巴位混淆；亦可切換車輛種類。</li>
+      <li>撳錶位見：街道、區份、收費柱編號、可用狀態；地圖要 zoom ≥ 13 才顯示，避免全港一次畫兩萬粒點。</li>
+    </ul>
+
+    <h3 class="wn-h">⑤ Cafe · 446 間 × 200 米停車/咪錶</h3>
+    <ul class="wn-list">
+      <li>每張 Cafe 卡自動顯示兩個 badge：<b>🅿 最近停車場</b>（名＋距離）、<b>⏱ 200 米內咪錶</b>（數量＋最近距離＋現時有位數）。</li>
+      <li>兩個獨立 toggle：<b>「🅿 200 米內停車場」</b>、<b>「⏱ 200 米內咪錶」</b>。兩個同開＝有停車場<b>或</b>有咪錶；只開一個＝必須有該項。</li>
+      <li>搵咖啡店前先睇泊車，唔使兜冤枉路。</li>
+      <li><b>資料來源</b>：店名、地址、電話、營業時間、簡介嚟自 <b>Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）</b>，本 App 只轉載並加上泊車資訊，內容以店家最新公布為準。</li>
+      <li><b>每日 09:00 自動更新</b>：由該站官方 API 重取店名、座標、區份、營業時間、價格區間；新開店自動加入、結業店自動移除（地址／電話沿用上次抓落嘅值）。</li>
+    </ul>
+
+    <h3 class="wn-h">⑥ 山徑 · 167 段＋標距柱</h3>
+    <ul class="wn-list">
+      <li>漁護署官方遠足徑圖層：線位、官方長度、起點終點、難度、地區。</li>
+      <li>可搜尋路線名／地區／起點；標距柱可獨立開關，行山時對柱號確認位置。</li>
+    </ul>
+
+    <h3 class="wn-h">⑦ 搜尋 · 任何地名（大廈／商場／街道）</h3>
+    <ul class="wn-list">
+      <li>搜尋框唔再局限四類：打<b>大廈、商場、街道、店舖</b>名（例：旺角中心、皇廷廣場、ifc）都會搵到。</li>
+      <li>本地資料（車場連即時空位、Cafe、咪錶、山徑）<b>排先</b>；本地冇先用 OpenStreetMap 查，結果標示「地名 · 街道 · 區」。一撳即飛去目標並落一個藍針，popup 顯示名稱。</li>
+      <li>大廈／商場／店舖用 zoom 17、街道 16、其他 14；只喺香港範圍查，唔會跳去深圳。</li>
+      <li><b>資料來源</b>：Photon（photon.komoot.io，基於 OpenStreetMap），免費公用服務；慢或掛嘅時候只顯示本地結果。</li>
+    </ul>
+
+    <h3 class="wn-h">⑧ 設施 · 廁所／地鐵出口／油站／醫院</h3>
+    <ul class="wn-list">
+      <li>圖層面板新增<b>「設施」</b>一行：撳開見到 <b>廁所</b>、<b>地鐵出口</b>（有出口編號，例如「出口 B」）、<b>油站</b>、<b>醫院</b> 四個獨立開關，可同時開。</li>
+      <li>地圖上以徽章顯示：<b>WC</b>（藍圓）、<b>H</b>（紫圓）、地鐵出口直接寫<b>出口編號</b>（紅方牌，例如 <b>A1</b>、<b>D2</b>；無編號一律「M」）、油站用<b>品牌色長牌</b>（Shell 黃底紅字／Esso 白底藍框／Caltex 白底紅字／Sinopec 紅底白字／中石油 紅底黃字／其他「油」）。</li>
+      <li>地鐵出口 popup 會顯示<b>所屬站名</b>（例如「旺角站 · 出口 B1」、「旺角東站 · 出口 C」、「太子站 · 出口 A」），另附層數／輪椅通道。</li>
+      <li>廁所 zoom ≥ 14、出口／油站 ≥ 13、醫院 ≥ 11 才出現，避免全港一次畫幾千點。</li>
+      <li>撳任何徽章見到名稱、類別（同油站品牌／醫院營運者／出口編號）以及一撳「路線」。</li>
+      <li><b>資料來源</b>：OpenStreetMap（ODbL），每週自動更新一次；廁所與油站屬社群記錄，可能有未收錄或已停用情況，只作位置參考。</li>
+    </ul>
+
+    <h3 class="wn-h">⑨ 空位通知（Web Push，免費）</h3>
+    <ul class="wn-list">
+      <li>加到主畫面後可開背景通知：指定停車場有空位就推送，撳通知直接跳去該場。</li>
+      <li>唔使裝 App、唔使電話號碼、唔使帳號；隨時可關。</li>
+    </ul>
+
+    <h3 class="wn-h">⑩ 一撳加到主畫面</h3>
+    <ul class="wn-list">
+      <li>手機瀏覽器「加到主畫面」即變成 App 圖示，有針 P icon、開得快、有背景更新。</li>
+    </ul>
+
+    <h3 class="wn-h">⑪ 資料來源（Credit）</h3>
+    <ul class="wn-list">
+      <li><b>天氣、雷達、雨量</b>：香港天文台 Hong Kong Observatory（hko.gov.hk）。</li>
+      <li><b>公眾假期</b>：香港特別行政區政府（1823／data.gov.hk）。</li>
+      <li><b>停車場即時空位、收費原文、路邊咪錶</b>：運輸署「香港出行易」DRSS（hkemobility.gov.hk）及 data.gov.hk。</li>
+      <li><b>停車場收費補充</b>：領展 LinkHK（linkhk.com）、越秀商場停車場（yuexiuaptparking.com）、港鐵（mtr.com.hk）、信和商場官網（tmtp.com.hk／citywalk.com.hk／goldcoastpiazza.com.hk）、第三方參考價（parkinglothk 等，popup 標「非官方」），以及用戶回報。</li>
+      <li><b>Cafe</b>：Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）——店名、地址、電話、營業時間、簡介由該站整理。</li>
+      <li><b>山徑、標距柱</b>：漁農自然護理署遠足徑資料（hiking.gov.hk）。</li>
+      <li><b>地圖底圖</b>：© OpenStreetMap contributors。</li>
+      <li><b>設施圖層</b>（公共廁所／地鐵站出入口／油站／醫院）：© OpenStreetMap contributors，ODbL 1.0 授權；由 Overpass API 每週抓取，只顯示名稱與位置。</li>
+      <li>以上資料版權屬各自機構／作者所有，本 App 只作免費轉載參考；如機構想更正或要求下架，通知我們即時處理。</li>
+    </ul>
+
+    <h3 class="wn-h">更新紀錄</h3>
+    <div class="wn-day"><span class="d">2026-12-03</span><span class="t">網絡層重構 · 統一調度 · 防亂序 · 分級輪詢 <span class="wn-tag">最新</span></span></div>
+    <ul class="wn-list">
+      <li><b>逐項到逐項畫</b>：五個靜態檔並行，任何一個慢都唔會擋住地圖。實測把咪錶檔延遲 20 秒，停車場 5 秒已上畫面、HUD 有數（舊版會白等晒全部）。</li>
+      <li><b>統一 timeout＋取消過期請求</b>：靜態 15 秒、Worker 停車場 8 秒、地名搜尋 7 秒、運輸署咪錶 12 秒；同 key 請求合併、新一輪自動 abort 舊一輪，遲到舊數據唔會蓋新數據（另有時間戳校驗）。</li>
+      <li><b>分級輪詢＋失敗退避</b>：停車場 2 分鐘、咪錶 75–180 秒（2G／省流 5 分鐘）、靜態檔 5 分鐘；連續失敗自動 ×1.8 退避（最多 5 分鐘），頁面隱藏即停手，返前景即刻補拉。</li>
+      <li><b>數值契約</b>：入計算前一律過濾 <code>null</code>／<code>NaN</code>／空字串，座標要過香港範圍檢查（1,654 場入面有 1 行座標異常，已剔除）。</li>
+      <li><b>渲染節流</b>：地圖 <code>setData</code> 停車場 250ms、咪錶 400ms，多來源同時更新只畫最後一次，長開唔會卡。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-28</span><span class="t">信和時租 · 夜泊 · 非官方參考</span></div>
+    <ul class="wn-list">
+      <li><b>信和 6 個場加官網時租</b>：屯門市廣場一期 $19／假 $27、二期 $27（貨車 $30）、三期 $17／假 $22；荃新天地及荃新天地2 $18／假 $25；黃金海岸商場 $13／半小時（一至四）、$16／半小時（五六日及公假）、夜泊 $88。popup 收費行標「· 信和」。</li>
+      <li><b>每週一自動重抓官網</b>：直接讀三個商場官網時租表（屯門市廣場、荃新天地、黃金海岸）；官網改版抽唔到就保留舊價，唔會清空。</li>
+      <li><b>夜泊結構化、夜晚自動改價</b>：黃金海岸商場 20:00–翌日 08:00 為夜泊 $88／晚，popup 20:00 後自動由「時租」切做「夜泊參考 $88／晚」，日間照顯示半小時制。屯門一／二／三期官網只公佈日泊（三期 $95 平日、$113 六日），冇夜泊數字，所以唔硬套。</li>
+      <li><b>未公開時租嘅場加「第三方參考價」</b>：奧海城一／二／三期、中港城、藍灣半島、元朗廣場、信和廣場、帝國中心共 8 場，popup 顯示「約 $xx–xx／小時（第三方參考）」，來源標「· 非官方」；日後官網正式公佈時租會自動蓋過參考價。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-27</span><span class="t">地圖搜尋 × 設施徽章</span></div>
+    <ul class="wn-list">
+      <li><b>搜尋框變「任何地名」</b>：打大廈／商場／街道名（旺角中心、皇廷廣場、ifc…）即時用 OpenStreetMap 查座標，飛去目標並落一個藍針；車場即時空位、Cafe、咪錶、山徑照舊排先。</li>
+      <li><b>地鐵出口改寫出口編號</b>（A1／B2／D1…，冇編號才顯示 M），popup 顯示所屬站名（旺角站、旺角東站、太子站…）。</li>
+      <li><b>油站改用品牌色徽章</b>：Shell／Esso／Caltex／Sinopec／中石油，popup 顯示中文品牌名。</li>
+      <li>搜尋用免費 OSM 地理編碼（Photon），只查香港範圍，350ms 防手震＋同一字快取。</li>
+      <li><b>非運輸署場都有即時空位</b>：1,654 場入面 1,090 個唔在運輸署名單（領展／港鐵／商場場等），照樣由出行易取讀數（例：屯門市廣場一期 4 位、三期 26 位）；靜態資料亦改為同一全量，全港唔會再只剩 564 場。</li>
+      <li><b>Worker 加 8 秒 timeout</b>：出行易慢或掛時唔會卡住 HUD，即用靜態數據並 20 秒後自動重試；咪錶資料補返車輛種類（私家車位剩餘數字回復正常）。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-24</span><span class="t">版面與使用流程 <span class="wn-tag">版面</span></span></div>
+    <ul class="wn-list">
+      <li>一開 App 直接落<b>地圖</b>，唔使再撳 tab 或等即時頁。</li>
+      <li>唔會再自動彈「路邊感應咪錶」；想睇就自己撳。</li>
+      <li>左下圖層面板加「▾ 收起」，收起後只剩「☰ 圖層」；手機改 <b>4×2 八格</b>，label 縮短（山徑 167／咪錶 17,635／Cafe 446）。</li>
+      <li><b>遠足徑同標距柱合併成一個掣</b>，一撳同時開山徑線同標距柱。</li>
+      <li>頂部 4 格（總空位／有空位車場／私家車位／更新時間）由兩行改<b>一行四格</b>。</li>
+      <li>手機加「ⓘ 功能說明」入口，唔再靠被隱藏嘅圖例。</li>
+      <li>每項外來資料加返來源 credit（見上面 ⑪）。</li>
+      <li><b>Cafe 名單改為每日 09:00 自動更新</b>（該站官方 API；新店自動加入、結業自動移除）。</li>
+      <li><b>新增每日 10:30 健康檢查</b>：Worker 即時數據、運輸署咪錶來源、線上網站、各份 data 新鮮度；壞咗 GitHub 會發失敗通知。</li>
+      <li><b>新增「設施」圖層</b>：圖層面板加一條全寬「▸ 設施」組頭，展開 4 個子開關（廁所／地鐵出口／油站／醫院），資料來自 OpenStreetMap，每週自動更新；地鐵出口徽章改寫<b>出口編號</b>（A1／D2…）並在 popup 顯示<b>站名</b>，油站改<b>品牌色徽章</b>（Shell／Esso／Caltex／Sinopec／中石油）。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-24</span><span class="t">收費解析全面校正</span></div>
+    <ul class="wn-list">
+      <li>康怡廣場由「$18/小時」修正為 <b>$27/小時</b>（原文：首半小時 $18／每小時 $27）。</li>
+      <li>「首半小時」唔再當成時租；只有半小時制嘅場才 ×2 換算。</li>
+      <li>夜泊／日泊套票唔再誤當每小時（紅磡邨二期、北角匯、新達廣場等已修正）。</li>
+      <li>六日價唔會再抽到六日日泊或「第三小時起」嘅分段價。</li>
+      <li>全站 297 個有收費文字嘅場重新回歸檢查，0 個對唔上原文。</li>
+      <li>新增「功能一覽與更新紀錄」（就係你而家睇呢頁）。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-23</span><span class="t">收費＋日夜／六日切價</span></div>
+    <ul class="wn-list">
+      <li>接入領展（145 場）、港鐵（6 站）、機場（3 場）、越秀（55 場）官網收費。</li>
+      <li>按香港現時時間自動切換日／夜價，跨午夜時段（23:00–07:00）都處理到。</li>
+      <li>星期六日自動切六日價。</li>
+      <li>修正「$8/小時」誤抽（麗翠苑原本抽到 08:00 嘅「8」）。</li>
+      <li>加入用戶回報價錢（💰 我知價錢），資料存 Cloudflare D1。</li>
+      <li>加入資料來源與免責聲明頁。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-11-22</span><span class="t">Cafe 交叉泊車＋全港 P 釘</span></div>
+    <ul class="wn-list">
+      <li>Cafe 卡加入 200 米停車場／咪錶雙 badge 同兩個獨立 toggle（OR／AND）。</li>
+      <li>停車場圖層擴至全港 1,654 場（包含非運輸署場）。</li>
+      <li>加手動 ↻ 刷新、10 分鐘 ambient 更新、UTC→香港時間修正。</li>
+      <li>Web Push 空位通知上線（Cloudflare Worker，免費）。</li>
+    </ul>
+
+    <h3 class="wn-h">已知限制（講明白好過估）</h3>
+    <ul class="wn-list">
+      <li>全港只有約 300 個場有公開收費文字；其餘要靠營運商官網或用戶回報，<b>官方冇統一 price list</b>。</li>
+      <li>「首 2 小時」分段收費只顯示首段換算價，之後嘅價要睇 popup 原文。</li>
+      <li>14 個越秀場唔在出行易名單內，所以地圖暫時冇點（俊民苑、兆山苑等）。</li>
+      <li>六日夜間價冇獨立欄位，六日只顯示日間價。</li>
+    </ul>
+
+    <button type="button" class="wn-more" id="open-about2">資料來源與免責聲明 ›</button>
+    <p class="about-sub">資料來源：香港天文台、香港出行易 DRSS／運輸署、data.gov.hk、領展、越秀商場停車場、港鐵、機管局、漁護署、Quality Life Coffee 咖啡店目錄、OpenStreetMap contributors、用戶回報。詳見「資料來源與免責聲明」。</p>
+  </div>
+</section>
+
