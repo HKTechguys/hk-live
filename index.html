@@ -2682,7 +2682,6 @@ setInterval(loadRadar, 720000);
         + "&bbox=113.82,22.13,114.45,22.57";
       /* key 綁定查詢字串：同一字重用結果、新字自動取消舊請求（唔會舊結果蓋新） */
       NET.request("geo:" + v, url, {type:"json", timeout:7000, ttl:600000}).then(function(d){
-        if (timer) clearTimeout(timer);
         var out = [], seenN = {};
         (d.features || []).forEach(function(f){
           var p = f.properties || {}, co = f.geometry && f.geometry.coordinates;
