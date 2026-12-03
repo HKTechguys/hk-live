@@ -3390,7 +3390,7 @@ setInterval(loadRadar, 720000);
   }
 
   /* ---------- 全港停車場（香港出行易圖層經 Worker 代理，含非運輸署場） ---------- */
-  var PKL = {busy:false, at:0, ts:0, n:0, fee:null};
+  var PKL = {busy:false, at:0, ts:0, n:0, fee:null, retry:0};
   /* 出行易回傳 UTC（...T08:26:30Z），顯示要轉香港時間 */
   /* 按香港現時時間揀價：夜間時段用夜泊價，星期六日優先週末價 */
   function feeNow(p){
@@ -3452,8 +3452,12 @@ setInterval(loadRadar, 720000);
       .then(function(j){ PKL.fee = (j && j.fees) || {}; applyFees(); })
       .catch(function(){});
   }
-  function pkRetry(){    if (PKL.t) return;
-    PKL.t = setTimeout(function(){ PKL.t = null; pkLive(); }, 20000);
+  function pkRetry(){
+    if (PKL.t) return;
+    /* 只補 3 次（20/40/80 秒）就交返 2 分鐘輪詢，唔會長期每 20 秒打一次 */
+    if (PKL.retry >= 3) return;
+    PKL.retry = (PKL.retry || 0) + 1;
+    PKL.t = setTimeout(function(){ PKL.t = null; pkLive(); }, 20000 * PKL.retry);
   }
   function pkLive(force){
     if (!PUSH.api) return Promise.resolve(false);
@@ -3468,7 +3472,7 @@ setInterval(loadRadar, 720000);
       if (tsv && PKL.ts && tsv < PKL.ts) return false;   /* 遲到舊數據，唔蓋新 */
       if (tsv) PKL.ts = tsv;
       if (PKL.t) { clearTimeout(PKL.t); PKL.t = null; }
-      ST.parks = pkRows2Parks(d.rows); PKL.at = d.at || Date.now(); PKL.n = ST.parks.length;
+      ST.parks = pkRows2Parks(d.rows); PKL.at = d.at || Date.now(); PKL.n = ST.parks.length; PKL.retry = 0;
       /* 用戶回報收費（KV）蓋上 */
       var uf = d.uf || {}, iu;
       for (iu = 0; iu < ST.parks.length; iu++){
