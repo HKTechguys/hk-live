@@ -28,6 +28,7 @@
     <button id="tg-cafes" aria-pressed="false">Cafe</button>
     <button id="tg-trails" aria-pressed="false">遠足徑</button>
     <button id="tg-free" aria-pressed="false">只看有空位</button>
+    <button id="tg-surface" aria-pressed="false">露天</button>
     <button id="open-trail" class="pk-list">山徑 167</button>
     <button id="open-meter" class="pk-list">咪錶 17,635</button>
     <button id="open-cafe" class="pk-list">Cafe 446</button>
@@ -176,6 +177,7 @@
       <li>撳 P 釘會見：地址、私家車位、更新時間、<b>收費</b>、室內高度限制、複製地址、規劃路線。</li>
       <li>數據每 2 分鐘由香港出行易拉一次；開住個站每 10 分鐘自動更新，左上 <b>↻</b> 可以即時手動拉。</li>
       <li>「只看有空位」可過濾走已滿／冇讀數嘅場。</li>
+      <li><b>「露天」可過濾出露天場</b>（218 個）：名稱本身寫明露天嘅標「名稱」，其餘靠 OpenStreetMap 露天停車場圖層 80 米內配對，popup 標「OSM 非官方」；露天場一樣照顯示即時空位（如有）。</li>
     </ul>
 
     <h3 class="wn-h">③ 停車場收費（多來源）</h3>
@@ -253,7 +255,15 @@
     </ul>
 
     <h3 class="wn-h">更新紀錄</h3>
-    <div class="wn-day"><span class="d">2026-12-03</span><span class="t">網絡層重構 · 統一調度 · 防亂序 · 分級輪詢 <span class="wn-tag">最新</span></span></div>
+    <div class="wn-day"><span class="d">2026-12-04</span><span class="t">露天停車場 · OSM 標記 · 「露天」過濾 <span class="wn-tag">最新</span></span></div>
+    <ul class="wn-list">
+      <li><b>新增「露天」過濾</b>：停車場圖層多一粒「露天」掣，同「只看有空位」可同時開（交集）。實測 <b>218 個場</b>被標為露天。</li>
+      <li><b>兩個來源分級</b>：7 個場名稱本身寫明「露天／室外」，popup 標「· 名稱」（確定）；其餘 211 個靠 OpenStreetMap <code>parking=surface</code> 圖層 80 米內配對，popup 標「· OSM 非官方」。</li>
+      <li><b>唔會拖慢網站</b>：Overpass 公開端點經常 502（今次實測 4 個 tile 有 2 個要重試），所以由 <code>tools/refresh_park_type.py</code> 喺 GitHub Action（或你電腦）跑，寫成 3 KB 的 <code>data/park_type.json</code>，前端只讀自家檔，零額外請求。</li>
+      <li><b>失敗保護</b>：4 個 tile 少過 3 個成功就保留舊檔，唔會清空。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-12-03</span><span class="t">網絡層重構 · 統一調度 · 防亂序 · 分級輪詢</span></div>
     <ul class="wn-list">
       <li><b>逐項到逐項畫</b>：五個靜態檔並行，任何一個慢都唔會擋住地圖。實測把咪錶檔延遲 20 秒，停車場 5 秒已上畫面、HUD 有數（舊版會白等晒全部）。</li>
       <li><b>統一 timeout＋取消過期請求</b>：靜態 15 秒、Worker 停車場 8 秒、地名搜尋 7 秒、運輸署咪錶 12 秒；同 key 請求合併、新一輪自動 abort 舊一輪，遲到舊數據唔會蓋新數據（另有時間戳校驗）。</li>

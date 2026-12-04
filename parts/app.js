@@ -2,10 +2,10 @@
 (function(){
   "use strict";
 
-  var ST = { parks:[], meters:[], cafes:[], trails:[], posts:[], fac:[], pm:{}, mm:{}, cm:{}, tm:{}, map:null, booted:false };
+  var ST = { parks:[], meters:[], cafes:[], trails:[], posts:[], fac:[], ptype:{}, pm:{}, mm:{}, cm:{}, tm:{}, map:null, booted:false };
   /* 統一網絡層（parts/net.js）：timeout / 去重 / 亂序校驗 / 退避輪詢 / 節流 */
   var NET = window.HKNET;
-  var TG = { parks:true, meters:true, cafes:false, trails:false, posts:false, free:false,
+  var TG = { parks:true, meters:true, cafes:false, trails:false, posts:false, free:false, surface:false,
              toilets:false, mtr:false, fuel:false, hosp:false };
   var HL = -1;
   var LVC = {"易行":"#54d8c4","普通":"#ffd166","費力":"#ff9f43","難行":"#ff6b78",
@@ -401,9 +401,10 @@
   }
 
   function pkProp(p){
+    var pt = (ST.ptype && ST.ptype[String(p.id)]) || "";
     return {id:p.id, n:p.n, e:p.e, a:p.a, d:p.d, v:p.v, vd:p.vd, h:p.h, u:p.u||"", oldp:p.oldp?1:0, snap:p.snap?1:0,
       f:p.f||"", fh:p.fh||0, fw:p.fw||0, pnh:p.pnh||0, pne:p.pne||0, phh:p.phh||0,
-      fs:p.fs||"", uh:p.uh||0, ut:p.ut||"",
+      fs:p.fs||"", uh:p.uh||0, ut:p.ut||"", sf: pt ? 1 : 0, sc: pt === "c" ? 1 : 0,
       cls: p.v < 0 ? "x" : p.v >= 20 ? "a" : p.v >= 5 ? "b" : p.v >= 1 ? "c" : "d"};
   }
   function parksFC(){
@@ -754,6 +755,9 @@
         + (v < 0 ? "—" : v)+'</span></div>'
         + (Number(p.vd) > 0 ? '<div class="row"><span>傷健位空位</span><span>'+p.vd+'</span></div>' : "")
         + (Number(p.h) > 0 ? '<div class="row"><span>高度限制</span><span>'+p.h+' m</span></div>' : "")
+        + (Number(p.sf) > 0 ? '<div class="row"><span>類型</span><span>露天'
+          + (Number(p.sc) > 0 ? ' <em style="font-style:normal;color:#8fa3ad">· 名稱</em>'
+            : ' <em style="font-style:normal;color:#8fa3ad">· OSM 非官方</em>') + '</span></div>' : "")
         + (function(){ var fr = feeNow(p); return fr.v > 0
           ? '<div class="row"><span>'+fr.lab+'參考</span><span class="big" style="color:#f6c85f">$'+fr.v+(fr.u || "/小時")+'</span></div>' : ""; })()
         + (Number(p.uh) > 0 ? '<div class="row"><span>用戶回報</span><span style="color:#54d8c4">$'+p.uh+'/小時 <em style="font-style:normal;color:#8fa3ad">'+(p.ut||"")+'</em></span></div>' : "")
@@ -928,13 +932,16 @@
     vis("meter-dot", TG.meters); vis("cafe-dot", TG.cafes);
     vis("trail-line", TG.trails); vis("trail-hl", TG.trails);
     vis("post-dot", TG.trails && TG.posts);
-    var f = TG.free ? [">=",["get","v"],3] : null;
-    map.setFilter("park-icon", f); map.setFilter("park-halo", f);
+    var f = [];
+    if (TG.free) f.push([">=",["get","v"],3]);
+    if (TG.surface) f.push(["==",["get","sf"],1]);
+    var fexpr = !f.length ? null : (f.length === 1 ? f[0] : ["all"].concat(f));
+    map.setFilter("park-icon", fexpr); map.setFilter("park-halo", fexpr);
     if (map.getLayer("meter-dot") && MI) map.setFilter("meter-dot", meterFilter());
     vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp);
   }
   [["tg-parks","parks"],["tg-meters","meters"],["tg-cafes","cafes"],
-   ["tg-free","free"]].forEach(function(pair){
+   ["tg-free","free"],["tg-surface","surface"]].forEach(function(pair){
     var b = document.getElementById(pair[0]);
     b.setAttribute("aria-pressed", TG[pair[1]]);
     b.addEventListener("click", function(){
@@ -2002,7 +2009,8 @@
       {key:"meters", url:"data/meters.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"cafes", url:"data/cafes.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"trails", url:"data/trails.json"+bust, type:"json", timeout:15000, ttl:240000},
-      {key:"facilities", url:"data/facilities.json"+bust, type:"json", timeout:15000, ttl:240000}
+      {key:"facilities", url:"data/facilities.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"parktype", url:"data/park_type.json"+bust, type:"json", timeout:15000, ttl:1800000}
     ], {onEach: function(r){
       if (my !== LD.seq) return;            /* 已經有更新一輪，舊結果唔套 */
       var d = r.data;
@@ -2012,6 +2020,7 @@
       else if (r.key === "cafes"){ ST.cafes = d.cafes || []; ST.cm = d; }
       else if (r.key === "trails"){ ST.trails = d.trails || []; ST.posts = d.posts || []; ST.tm = d; }
       else if (r.key === "facilities"){ ST.fac = d.items || []; ST.fm = d; }
+      else if (r.key === "parktype"){ ST.ptype = d.ids || {}; }
       MI.cache = null; CF.pc = {}; CF.mc = {};
       applyStaticsSoon();
     }}).then(function(R){
@@ -2056,7 +2065,7 @@
   });
 
   window.__hk = { ST: ST, TG: TG, WT: WT, wtCheck: wtCheck, LIVE: LIVE, livePull: livePull, liveApply: liveApply, parkPopup: parkPopup,
-    NET: NET, health: function(){ return NET.health(); }, fail: function(k){ return NET.failCount(k); } };
+    pkProp: pkProp, NET: NET, health: function(){ return NET.health(); }, fail: function(k){ return NET.failCount(k); } };
 
   /* 加到主畫面：自己出提示（Chrome 唔一定自動彈），撳 ✕ 就唔再出 */
   var IE = null, INSTALL_OFF = "hk_install_off";

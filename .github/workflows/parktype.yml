@@ -1,0 +1,28 @@
+name: refresh park type
+
+on:
+  schedule:
+    - cron: "47 3 * * 1"    # 每週一 11:47 HKT
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  parktype:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # Overpass 公開端點經常 502；腳本內建 4 tile 分片 + 重試 + 舊檔保護，
+      # 失敗會 exit 1，下面嘅 commit 步驟就唔會跑，舊資料得以保留。
+      - run: python tools/refresh_park_type.py
+        working-directory: .
+      - run: |
+          git config user.name  "hk-live-bot"
+          git config user.email "bot@hk-live.local"
+          git add data/park_type.json
+          git diff --cached --quiet || git commit -m "data: open-air car park flags $(date -u +%F)"
+          git push
