@@ -67,15 +67,15 @@ async function handle(req, env) {
     }
     if (url.pathname === "/alert") {
       if (!b || !b.endpoint) return out({}, 400);
-      return out((await env.PUSH_KV.get("alert:" + b.endpoint, "json")) || {});
+      return out(await alertOf(env, b.endpoint));
     }
     if (url.pathname === "/test") {
       if (!b || !b.endpoint) return out({ error: "missing endpoint" }, 400);
-      await env.PUSH_KV.put("alert:" + b.endpoint, JSON.stringify({
+      await setAlert(env, b.endpoint, {
         title: "HK Live 測試通知",
         body: "背景通知已接通，之後有位就用呢個方式通知你。",
         at: Date.now(),
-      }), { expirationTtl: 900 });
+      });
       const r = await sendPush(b.endpoint, env);
       return out({ ok: true, status: r });
     }
@@ -85,8 +85,58 @@ async function handle(req, env) {
   return out({ error: "not found" }, 404);
 }
 
-/* ---------- 用戶回報收費（D1，60 秒記憶體快取；KV 免費額度得 1,000 寫入/日唔夠用） ---------- */
-let FEEC = { at: 0, o: {} };
+/* ---------- 推送狀態（D1）----------
+ * 原本用 KV 存 last:/alert:，KV 免費 1,000 寫入/日會被 cron（每 2 分鐘 × 訂閱數）打爆，
+ * 而且一爆就拖死整條推送線。改存 D1（免費 10 萬行寫入/日），KV 只留 sub: 訂閱紀錄。 */
+const PUSH_SCHEMA = `CREATE TABLE IF NOT EXISTS push_state (
+  ep TEXT PRIMARY KEY, last INTEGER NOT NULL DEFAULT 0,
+  alert TEXT, alert_at INTEGER NOT NULL DEFAULT 0)`;
+let PSC = { done: false };
+async function stateDb(env) {
+  const db = env.FEE_DB;
+  if (!PSC.done) {
+    try { await db.prepare(PUSH_SCHEMA).run(); PSC.done = true; } catch (e) {}
+  }
+  return db;
+}
+async function lastOf(env, ep) {
+  try {
+    const db = await stateDb(env);
+    const r = await db.prepare("SELECT last FROM push_state WHERE ep=?").bind(ep).first();
+    return (r && r.last) || 0;
+  } catch (e) { return 0; }
+}
+async function setLast(env, ep, t) {
+  try {
+    const db = await stateDb(env);
+    await db.prepare("INSERT INTO push_state(ep,last) VALUES(?,?) ON CONFLICT(ep) DO UPDATE SET last=excluded.last")
+      .bind(ep, t).run();
+  } catch (e) {}
+}
+async function setAlert(env, ep, obj) {
+  try {
+    const db = await stateDb(env);
+    await db.prepare("INSERT INTO push_state(ep,last,alert,alert_at) VALUES(?,0,?,?) ON CONFLICT(ep) DO UPDATE SET alert=excluded.alert, alert_at=excluded.alert_at")
+      .bind(ep, JSON.stringify(obj), Date.now()).run();
+  } catch (e) {}
+}
+/* 15 分鐘內嘅通知才當有效（原本 KV 靠 expirationTtl:900 自動過期） */
+async function alertOf(env, ep) {
+  try {
+    const db = await stateDb(env);
+    const r = await db.prepare("SELECT alert,alert_at FROM push_state WHERE ep=?").bind(ep).first();
+    if (!r || !r.alert || Date.now() - (r.alert_at || 0) > 900000) return {};
+    return JSON.parse(r.alert);
+  } catch (e) { return {}; }
+}
+async function delState(env, ep) {
+  try {
+    const db = await stateDb(env);
+    await db.prepare("DELETE FROM push_state WHERE ep=?").bind(ep).run();
+  } catch (e) {}
+}
+
+/* ---------- 用戶回報收費（D1，60 秒記憶體快取；KV 免費額度得 1,000 寫入/日唔夠用） ---------- */let FEEC = { at: 0, o: {} };
 async function userFees(env) {
   if (Date.now() - FEEC.at < 60000) return FEEC.o;
   const o = {};
@@ -278,14 +328,14 @@ async function tick(env) {
     const rec = await kv.get(k.name, "json");
     if (!rec || !rec.sub) continue;
     const ep = k.name.slice(4);
-    const last = (await kv.get("last:" + ep)) || 0;
+    const last = await lastOf(env, ep);
     const hit = pick(flips.filter((f) => f.t > last), rec.scopes || {}, map);
     if (hit.length) {
-      await kv.put("alert:" + ep, JSON.stringify(build(hit, map)), { expirationTtl: 900 });
+      await setAlert(env, ep, build(hit, map));
       const st = await sendPush(ep, env);
-      if (st === 404 || st === 410) { await kv.delete(k.name); continue; }
+      if (st === 404 || st === 410) { await kv.delete(k.name); await delState(env, ep); continue; }
     }
-    await kv.put("last:" + ep, String(maxT));
+    await setLast(env, ep, maxT);
   }
 }
 
@@ -351,7 +401,11 @@ async function mtrMap(kv) {
   if (c && c.at && Date.now() - c.at < 7 * 864e5) return c.rows;
   const j = await (await fetch(MTRS, { cf: { cacheTtl: 3600 } })).json();
   const rows = {};
-  for (const s of j.spaces || []) rows[String(s[0])] = [s[4] || "", s[5] || "", s[6] || "", s[1], s[2]];
+  /* spaces: [id, la, lo, occ, streetIndex, districtIndex]，街道／地區走 j.st / j.di 字典 */
+  const st = j.st || [], di = j.di || [];
+  for (const s of j.spaces || []) {
+    rows[String(s[0])] = [st[s[4]] || "", di[s[5]] || "", "A", s[1], s[2]];
+  }
   try { await kv.put("mtrmap2", JSON.stringify({ at: Date.now(), rows })); } catch (e) {}
   return rows;
 }
