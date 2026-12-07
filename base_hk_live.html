@@ -365,12 +365,24 @@ const RAD_FRAME = 650;      // 每格播幾多毫秒
 const RAD_LOOP = 2;         // 播幾輪就停
 const RAD_WAIT = 8000;      // 等圖上限,過時就用已載入嘅格
 const radar = {range:"64", frames:[], i:0, timer:null, play:true, loops:0, token:0};
+let radStarted = false;
 
 RADS.forEach(r => {
   const b = document.getElementById("r"+r);
   if(b) b.addEventListener("click", () => setRange(r));
 });
 document.getElementById("radarplay").addEventListener("click", togglePlay);
+
+/* 雷達圖 6 格 × ≈105 KB = 626 KB，一開站就抓太重。
+   改成首次撳「即時」才開始：先出最新 1 格，再喺背景補其餘 5 格。
+   純睇地圖嘅人由 626 KB 降到 0。 */
+function radarEnsure(){
+  if(radStarted) return;
+  radStarted = true;
+  loadRadar();
+  setInterval(loadRadar, 720000);
+}
+window.hkRadarEnsure = radarEnsure;
 
 function radUrl(t){
   const c = RAD[radar.range];
@@ -415,6 +427,9 @@ function probe(base, k, tok){
   im.onload = () => {
     if(tok !== radar.token) return;
     document.getElementById("radarimg").src = im.src;
+    /* 先只放最新一張上畫面，跟住才補其餘 5 格（同一個 URL 會食瀏覽器快取） */
+    radar.frames = [{t:t, src:im.src}];
+    radar.i = 0;
     setCap(radLabel(t) + " · 載入動畫…");
     collect(t, tok);
   };
@@ -501,9 +516,9 @@ function load(url, fn, tag){
 }
 load(URL_NOW, renderNow, "now");
 load(FND, renderFnd, "fnd");
-loadRadar();
+var pn = document.getElementById("p-now");
+if(pn && pn.classList.contains("on")) radarEnsure();
 setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
-setInterval(loadRadar, 720000);
 </script>
 </body>
 </html>

@@ -159,7 +159,21 @@ for r in read_csv("occupancystatus.csv", skip=0):
     if ts_key(ts) > ts_key(occ_time):
         occ_time = ts
 
+# 只留空位快照（id -> 車位數）：前端補「出行易無讀數」的場用，4 KB 代替 60 KB 的 parking.json
+snap = {}
+for p in parks:
+    if p["v"] is not None and p["v"] >= 0:
+        snap[p["id"]] = p["v"]
+with open(os.path.join(OUT, "park_snap.json"), "w", encoding="utf-8") as fh:
+    json.dump({
+        "generated": hk_now(),
+        "last_update": latest,
+        "count": len(snap),
+        "v": snap,
+    }, fh, ensure_ascii=False, separators=(",", ":"))
+
 meters = []
+streets, districts, sidx, didx = {}, {}, {}, {}
 for r in spaces:
     sid = r.get("ParkingSpaceId")
     lat, lng = r.get("Latitude"), r.get("Longitude")
@@ -173,12 +187,16 @@ for r in spaces:
         la, lo = round(float(lat), 5), round(float(lng), 5)
     except ValueError:
         continue
-    meters.append([
-        sid, la, lo, occ.get(sid, -1),
-        (r.get("Street_tc") or "").strip(),
-        (r.get("District_tc") or "").strip(),
-        "A",  # 前端只按街／區分組，車種固定私家車
-    ])
+    # 街道／地區字典化：17,659 行重覆嘅字串只寫一次
+    st = (r.get("Street_tc") or "").strip()
+    di = (r.get("District_tc") or "").strip()
+    if st not in sidx:
+        sidx[st] = len(streets)
+        streets[st] = 1
+    if di not in didx:
+        didx[di] = len(districts)
+        districts[di] = 1
+    meters.append([sid, la, lo, occ.get(sid, -1), sidx[st], didx[di]])
 
 with open(os.path.join(OUT, "meters.json"), "w", encoding="utf-8") as fh:
     json.dump({
@@ -188,6 +206,8 @@ with open(os.path.join(OUT, "meters.json"), "w", encoding="utf-8") as fh:
         "count": len(meters),
         "occupied": sum(1 for m in meters if m[3] == 1),
         "vacant": sum(1 for m in meters if m[3] == 0),
+        "st": list(streets),          # 街道字典：spaces 第 5 欄是索引
+        "di": list(districts),        # 地區字典：spaces 第 6 欄是索引
         "spaces": meters,
     }, fh, ensure_ascii=False, separators=(",", ":"))
 

@@ -184,6 +184,8 @@
       bootMap();
       setTimeout(function(){ if (ST.map) ST.map.resize(); }, 60);
     }
+    /* 雷達首次延後到真正開「即時」先載（見 base_hk_live.html radarEnsure） */
+    if (key === "tab-now" && window.hkRadarEnsure) window.hkRadarEnsure();
   }
   TABS.forEach(function(t){
     document.getElementById(t[0]).addEventListener("click", function(){ showTab(t[0]); });
@@ -1842,6 +1844,8 @@
       .catch(function(){});
   }
   function pkRetry(){
+    /* Worker 連唔到又一個場都未有 → 才落靜態 parking.json（正常情況唔會抓） */
+    if (!ST.parks || !ST.parks.length) parksFallback();
     if (PKL.t) return;
     /* 只補 3 次（20/40/80 秒）就交返 2 分鐘輪詢，唔會長期每 20 秒打一次 */
     if (PKL.retry >= 3) return;
@@ -1876,6 +1880,7 @@
         if (q.v >= 0 || !snap[q.id] || snap[q.id].v < 0) continue;
         q.v = snap[q.id].v; q.u = ST.pm.generated || ST.pm.last_update || ""; q.oldp = 1; q.snap = 1;
       }
+      snapFill();
       drawParks();
       CF.pc = {};
       applyFees();
@@ -2012,12 +2017,54 @@
   /* 逐項到逐項畫：停車場一到就上畫面，唔等 20 萬條咪錶 */
   var applyStaticsSoon = NET.throttle(applyStatics, 120);
 
+  /* meters.json 字典化（街道／地區只寫一次）→ 展開返舊格式，下游全部照舊用 */
+  function mxExp(sp, st, di){
+    var out = new Array(sp.length), i, s;
+    for (i = 0; i < sp.length; i++){
+      s = sp[i];
+      out[i] = [s[0], s[1], s[2], s[3], st[s[4]] || "", di[s[5]] || "", "A"];
+    }
+    return out;
+  }
+
+  /* 出行易無讀數嘅場用運輸署快照補（park_snap.json 得 ~4 KB，唔使為此拉 60 KB parking.json） */
+  function snapFill(){
+    var sv = ST.snapV || {}, tt = ST.snapAt || "", arr = ST.parks || [], i, n = 0;
+    for (i = 0; i < arr.length; i++){
+      var q = arr[i];
+      if (NET.num(q.v, 0) >= 0) continue;
+      var v = sv[q.id];
+      if (v == null || v < 0) continue;
+      q.v = v; q.u = tt; q.oldp = 1; q.snap = 1; n++;
+    }
+    return n;
+  }
+  /* 靜態快照：只喺 Worker 拉唔到嘅時候才下載（正常情況完全唔抓） */
+  var PKS = {busy: false, done: false};
+  function parksFallback(){
+    if (PKS.busy || PKS.done) return Promise.resolve(false);
+    PKS.busy = true;
+    return NET.request("parking", "data/parking.json?t=" + Date.now(),
+        {type:"json", timeout:15000, ttl:240000}).then(function(d){
+      PKS.busy = false;
+      if (!d) return false;
+      PKS.done = true;
+      ST.parks = d.parks || [];
+      ST.parksStatic = d.parks || [];
+      ST.pm = d;
+      var i2, arr = ST.parks;
+      for (i2 = 0; i2 < arr.length; i2++) if (NET.num(arr[i2].v, 0) >= 0) { arr[i2].snap = 1; arr[i2].u = d.last_update || ""; }
+      drawParks(); CF.pc = {}; applyStaticsSoon();
+      return true;
+    }).catch(function(){ PKS.busy = false; return false; });
+  }
+
   function loadData(){
     var bust = "?t=" + Date.now();
     var my = ++LD.seq;
     return NET.batch([
-      {key:"parking", url:"data/parking.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"meters", url:"data/meters.json"+bust, type:"json", timeout:15000, ttl:240000},
+      {key:"snap", url:"data/park_snap.json"+bust, type:"json", timeout:12000, ttl:240000},
       {key:"cafes", url:"data/cafes.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"trails", url:"data/trails.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"facilities", url:"data/facilities.json"+bust, type:"json", timeout:15000, ttl:240000},
@@ -2026,8 +2073,8 @@
       if (my !== LD.seq) return;            /* 已經有更新一輪，舊結果唔套 */
       var d = r.data;
       if (!d) return;
-      if (r.key === "parking"){ ST.parks = d.parks || []; ST.parksStatic = d.parks || []; ST.pm = d; }
-      else if (r.key === "meters"){ ST.meters = d.spaces || []; ST.mm = d; }
+      if (r.key === "meters"){ ST.meters = mxExp(d.spaces || [], d.st || [], d.di || []); ST.mm = d; }
+      else if (r.key === "snap"){ ST.snapV = d.v || {}; ST.snapAt = d.last_update || d.generated || ""; snapFill(); }
       else if (r.key === "cafes"){ ST.cafes = d.cafes || []; ST.cm = d; }
       else if (r.key === "trails"){ ST.trails = d.trails || []; ST.posts = d.posts || []; ST.tm = d; }
       else if (r.key === "facilities"){ ST.fac = d.items || []; ST.fm = d; }
@@ -2035,7 +2082,6 @@
       MI.cache = null; CF.pc = {}; CF.mc = {};
       applyStaticsSoon();
     }}).then(function(R){
-      if (!R.parking.ok && !R.parking.stale) throw new Error("parking 載入失敗：" + R.parking.error);
       return R;
     }).catch(function(){
       document.getElementById("s-time").textContent = "資料載入失敗（請用 http 伺服器開啟）";
