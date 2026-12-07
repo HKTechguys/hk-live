@@ -374,7 +374,9 @@ function fnv(ids) {
 }
 async function meterCat() {
   if (MCC.ids && Date.now() - MCC.at < 600000) return MCC;
-  const j = await (await fetch(MTRS, { cf: { cacheTtl: 600 } })).json();
+  /* 5 分鐘一個 cache key：data/meters.json 改咗（加減位）就唔會食住舊 CDN 副本 */
+  const u = MTRS + "?v=" + Math.floor(Date.now() / 300000);
+  const j = await (await fetch(u, { cf: { cacheTtl: 300 } })).json();
   const ids = ((j && j.spaces) || []).map((s) => String(s[0]));
   const idx = new Map();
   for (let i = 0; i < ids.length; i++) idx.set(ids[i], i);
