@@ -49,6 +49,18 @@ def hk_now():
     return datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
 
 
+def ts_key(s):
+    """CSV 時間有兩種寫法（mm/dd/yyyy 12 小時制、ISO），字串比較會將 12/29/2025 排到
+    12/07/2026 之後，令「更新」時間顯示成年幾前。一律 parse 成 datetime 再比。"""
+    s = (s or "").strip()
+    for fmt in ("%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            continue
+    return datetime.min
+
+
 basic = {p["park_id"]: p for p in load_json("basic_info_all.json")["car_park"]}
 vac = load_json("vacancy_all.json")["car_park"]
 
@@ -68,7 +80,7 @@ for item in vac:
             elif vt.get("type") == "P_D":
                 pcd += int(sc.get("vacancy") or 0)
             ts = sc.get("lastupdate") or ""
-            if ts > latest:
+            if ts_key(ts) > ts_key(latest):
                 latest = ts
     lat, lng = base.get("latitude"), base.get("longitude")
     if not lat or not lng:
@@ -144,7 +156,7 @@ for r in read_csv("occupancystatus.csv", skip=0):
         continue
     occ[sid] = 1 if (r.get("OccupancyStatus") or "").strip().upper() == "O" else 0
     ts = r.get("OccupancyDateChanged") or ""
-    if ts > occ_time:
+    if ts_key(ts) > ts_key(occ_time):
         occ_time = ts
 
 meters = []
@@ -168,7 +180,7 @@ with open(os.path.join(OUT, "meters.json"), "w", encoding="utf-8") as fh:
     json.dump({
         "generated": hk_now(),
         "source": "運輸署 路邊泊車位位置 + 佔用狀態",
-        "last_update": occ_time,
+        "last_update": ts_key(occ_time).strftime("%Y-%m-%d %H:%M") if occ_time else "",
         "count": len(meters),
         "occupied": sum(1 for m in meters if m[3] == 1),
         "vacant": sum(1 for m in meters if m[3] == 0),
