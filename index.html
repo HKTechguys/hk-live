@@ -2487,7 +2487,7 @@ setInterval(loadRadar, 720000);
         + '<div class="row"><span>車輛種類</span><span>'+esc(vtLabel(q.vt))+'</span></div>'
         + '<div class="row"><span>狀態</span><span style="color:'+(st===1?"#ff6b78":st===0?"#54d8c4":"#8fa3ad")+'">'
         + (st===1?"佔用中":st===0?"空置":"暫無讀數")+'</span></div>'
-        + '<div class="row"><span>更新</span><span>'+esc(ST.mm.last_update || ST.mm.generated || "")+'</span></div>'
+        + '<div class="row"><span>更新</span><span>'+esc((ST.mm && (ST.mm.last_update || ST.mm.generated)) || (ST.live && ST.live.at ? "即時 " + ST.live.at : "—"))+'</span></div>'
         + actBtns((q.s||"") + (q.d ? "，" + q.d : ""), lnglat[1], lnglat[0])
         + '<div class="pp-act"><button data-wt="'+esc(q.id)+'" data-wtn="'+esc(q.s||"")+'"'
         + (wtHas(q.id) ? ' class="on"' : "") + '>' + (wtHas(q.id) ? "★ 已提醒" : "☆ 有位提示我")
@@ -3217,7 +3217,7 @@ setInterval(loadRadar, 720000);
     var s = "共 " + (MI.total || 0).toLocaleString() + " 個路邊位、現時空置 " + (MI.vac || 0).toLocaleString() + " 個";
     if (LIVE.on) {
       var gap = liveGap(), lab = gap < 120000 ? Math.round(gap / 1000) + " 秒" : Math.round(gap / 60000) + " 分鐘";
-      s += LIVE.ok === false ? "；即時更新失敗，稍後自動重試"
+      s += LIVE.ok === false ? "；即時更新失敗，稍後自動重試" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "")
         : "；直連運輸署，每 " + lab + "自動更新" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "…");
     } else {
       s += "；資料每 10 分鐘更新";
@@ -3246,7 +3246,7 @@ setInterval(loadRadar, 720000);
     if (!LIVE.on && !force) { if (cb) cb(false); return; }
     if (LIVE.busy) { if (cb) LIVE.cbs.push(cb); return; }
     LIVE.busy = true;
-    return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:12000, force:true})
+    return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:18000, force:true})
       .then(function(txt){
         LIVE.busy = false; LIVE.ok = true; liveApply(txt); liveNext();
         var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(true); });
@@ -3483,7 +3483,7 @@ setInterval(loadRadar, 720000);
     PKL.busy = true;
     /* 8 秒 timeout（NET 層）；ttl 25 秒內重用結果；stamp=at 擋走舊一輪 */
     return NET.request("parks", PUSH.api + "/parks" + (force ? "?t=" + Date.now() : ""),
-        {type:"json", timeout:8000, force:!!force, ttl:25000, stamp:"at"}).then(function(d){
+        {type:"json", timeout:12000, force:!!force, ttl:25000, stamp:"at"}).then(function(d){
       PKL.busy = false;
       if (!d || !d.rows || !d.rows.length) { pkRetry(); return false; }
       var tsv = NET.ts(d.at);
@@ -3537,9 +3537,16 @@ setInterval(loadRadar, 720000);
       MNR.busy = false;
       if (btn) { btn.classList.remove("spin"); btn.disabled = false; }
       var t = new Date().toLocaleTimeString("zh-HK", {hour12: false});
-      toast((okp === false || okm === false)
-        ? "更新失敗，請檢查網絡後再試"
-        : "已更新 " + t + " · 停車場 " + num(PKL.n) + " 個 · 空置咪錶 " + num((ST.live && ST.live.vacant) || 0) + " 個");
+      if (okp !== false && okm !== false) {
+        toast("已更新 " + t + " · 停車場 " + num((ST.parks ? ST.parks.length : 0)) + " 個 · 空置咪錶 " + num((ST.live && ST.live.vacant) || 0) + " 個");
+      } else if (okm !== false) {
+        /* 出行易／Worker 連唔到都唔算全失敗：咪錶已經直連拉到，停車場照用返快照 */
+        toast("咪錶已更新 " + t + " · 停車場即時資料連唔到，照用快照 " + num((ST.parks ? ST.parks.length : 0)) + " 個");
+      } else if (okp !== false) {
+        toast("停車場已更新 · 咪錶直連運輸署失敗，稍後自動再試");
+      } else {
+        toast("更新失敗，請檢查網絡後再試");
+      }
     };
     var fin = false;
     Promise.all([pkLive(true), liveOnce()]).then(function(r){
