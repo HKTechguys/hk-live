@@ -4,6 +4,7 @@
  * 街道／地區／車輛種類用自己 repo 嘅 data/meters.json（KV 快取 7 日），唔使 parse 政府 CSV 表頭。
  */
 const TD = "https://resource.data.one.gov.hk/td/psiparkingspaces";
+const OCC = TD + "/occupancystatus/occupancystatus.csv";
 const MTRS = "https://hktechguys.github.io/hk-live/data/meters.json";
 const WINDOW_MS = 9 * 60 * 1000;
 
@@ -33,6 +34,13 @@ async function handle(req, env) {
     if (url.pathname === "/parks") {
       const d = await hkemParks(!!url.searchParams.get("t"));
       return out({ at: d.at, rows: d.rows, uf: await userFees(env) });
+    }
+    /* 咪錶佔用壓縮包：716 KB CSV → 約 21 KB 狀態字串（次序＝data/meters.json 的 spaces） */
+    if (url.pathname === "/meters") {
+      const d = await metersFast();
+      return new Response(JSON.stringify(d), {
+        headers: { ...CORS, "content-type": "application/json", "cache-control": "public, max-age=45" },
+      });
     }
     const b = req.method === "POST" ? await req.json().catch(() => null) : null;
     /* 用戶回報收費：{id, h} → KV fee:<id>，之後 /parks 一齊回 */
@@ -336,15 +344,70 @@ function ts2ms(s) {
   return Date.UTC(+m[3], +m[1] - 1, +m[2], h - 8, +m[5], +m[6]);
 }
 
-/* id → [街, 區, 車種, lat, lng]，來源 data/meters.json，KV 快取 7 日 */
+/* id → [街, 區, 車種, lat, lng]，來源 data/meters.json，KV 快取 7 日
+ * （KV 免費額得 1,000 寫入/日，已經用爆過，所以 put 一律唔可以令請求失敗） */
 async function mtrMap(kv) {
   const c = await kv.get("mtrmap2", "json");
   if (c && c.at && Date.now() - c.at < 7 * 864e5) return c.rows;
   const j = await (await fetch(MTRS, { cf: { cacheTtl: 3600 } })).json();
   const rows = {};
   for (const s of j.spaces || []) rows[String(s[0])] = [s[4] || "", s[5] || "", s[6] || "", s[1], s[2]];
-  await kv.put("mtrmap2", JSON.stringify({ at: Date.now(), rows }));
+  try { await kv.put("mtrmap2", JSON.stringify({ at: Date.now(), rows })); } catch (e) {}
   return rows;
+}
+
+/* ---------- 咪錶佔用壓縮包 ----------
+ * CSV 每行只有 4 欄，真正有用嘅係 id + OccupancyStatus，其餘（時間）前端唔用。
+ * 所以：按 meters.json 的 spaces 次序，逐個位輸出一個字元 —— 0 空置 / 1 佔用 / 2 其他 / 3 CSV 冇呢個位。
+ * 前端手上已有同一份 meters.json，直接按 index 對位，唔使傳 id；sig 對不上就回落直拉 CSV。
+ * catalogue 用 isolate 記憶體快取（10 分鐘），唔用 KV —— KV 寫入有日限，寫爆會連累推送。
+ * 45 秒記憶體快取：cron 每 2 分鐘、前端每 75–180 秒拉一次，實際 parse 最多一分鐘一次。 */
+let MC = { at: 0, body: null };
+let MCC = { at: 0, ids: null, idx: null, sig: "" };
+function fnv(ids) {
+  let h = 2166136261;
+  for (let i = 0; i < ids.length; i++) {
+    const s = ids[i];
+    for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); }
+  }
+  return (h >>> 0).toString(36);
+}
+async function meterCat() {
+  if (MCC.ids && Date.now() - MCC.at < 600000) return MCC;
+  const j = await (await fetch(MTRS, { cf: { cacheTtl: 600 } })).json();
+  const ids = ((j && j.spaces) || []).map((s) => String(s[0]));
+  const idx = new Map();
+  for (let i = 0; i < ids.length; i++) idx.set(ids[i], i);
+  MCC = { at: Date.now(), ids, idx, sig: fnv(ids) };
+  return MCC;
+}
+async function metersFast() {
+  if (MC.body && Date.now() - MC.at < 45000) return MC.body;
+  const cat = await meterCat();
+  if (!cat.ids.length) throw new Error("empty catalogue");
+  const txt = await (await fetch(OCC, { cf: { cacheTtl: 60 } })).text();
+  const st = new Uint8Array(cat.ids.length).fill(51);   // 51 = "3" CSV 冇此位
+  let i = txt.indexOf("\n") + 1, N = txt.length, hit = 0, vac = 0;
+  while (i > 0 && i < N) {
+    let j = i;
+    while (j < N && txt.charCodeAt(j) !== 44) j++;          // 到第一個逗號 = id 尾
+    const p = cat.idx.get(txt.slice(i, j));
+    let k = j + 1;
+    while (k < N && txt.charCodeAt(k) !== 44) k++;          // 跳過 ParkingMeterStatus
+    const c = k + 1 < N ? txt.charCodeAt(k + 1) : 0;        // OccupancyStatus 首字：O / V / N
+    if (p !== undefined) {
+      st[p] = c === 79 ? 49 : c === 86 ? 48 : 50;           // O=佔用 V=空置 其他=2
+      hit++;
+      if (c === 86) vac++;
+    }
+    while (j < N && txt.charCodeAt(j) !== 10) j++;          // 到行尾
+    i = j + 1;
+  }
+  const parts = [];
+  for (let a = 0; a < st.length; a += 4096) parts.push(String.fromCharCode.apply(null, st.subarray(a, a + 4096)));
+  const body = { at: new Date().toISOString(), n: cat.ids.length, hit, vacant: vac, sig: cat.sig, s: parts.join("") };
+  MC = { at: Date.now(), body };
+  return body;
 }
 
 /* ---------- Web Push（空 payload，只用 VAPID 認證） ---------- */

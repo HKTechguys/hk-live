@@ -1566,14 +1566,21 @@
     });
   }
 
-  /* ---------- 咪錶即時（面板開住時直連運輸署 CSV） ---------- */
+  /* ---------- 咪錶即時（壓縮包優先，失敗才直連運輸署 CSV） ---------- */
   var LIVE = {
     url: "https://resource.data.one.gov.hk/td/psiparkingspaces/occupancystatus/occupancystatus.csv",
-    timer: null, on: false, at: "", ok: null, busy: false, cbs: [], manual: false
+    mk: "https://hk-live-push.hklive.workers.dev/meters",
+    timer: null, on: false, at: "", ok: null, busy: false, cbs: [], manual: false, via: ""
   };
   function liveTime(){
     var d = new Date(Date.now() + 8 * 3600000);
     return d.toISOString().slice(11, 19);
+  }
+  /* 壓縮包嘅 at 係 ISO（UTC），要轉返香港時分秒 */
+  function liveHMS(iso){
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return "";
+    return new Date(t + 8 * 3600000).toISOString().slice(11, 19);
   }
   function liveGap(){
     var c = navigator.connection || {};
@@ -1585,7 +1592,7 @@
     if (LIVE.on) {
       var gap = liveGap(), lab = gap < 120000 ? Math.round(gap / 1000) + " 秒" : Math.round(gap / 60000) + " 分鐘";
       s += LIVE.ok === false ? "；即時更新失敗，稍後自動重試" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "")
-        : "；直連運輸署，每 " + lab + "自動更新" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "…");
+        : "；" + (LIVE.via === "csv" ? "直連運輸署" : "經 HK Live 中繼運輸署") + "，每 " + lab + "自動更新" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "…");
     } else {
       s += "；資料每 10 分鐘更新";
     }
@@ -1609,21 +1616,46 @@
     liveSub();
   }
   function liveNext(){ /* 排程已交 NET.poll，保留空殼兼容舊呼叫點 */ }
+  /* 壓縮包：Worker 回一個 20,770 字元狀態串，次序＝data/meters.json 的 spaces，
+     所以直接按 index 對位。sig（FNV-1a）對不上＝兩邊 catalogue 版本唔同，即刻回落 CSV。 */
+  function meterSig(arr){
+    var h = 2166136261, i, k, s;
+    for (i = 0; i < arr.length; i++) {
+      s = String(arr[i][0]);
+      for (k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); }
+    }
+    return (h >>> 0).toString(36);
+  }
+  function liveFast(){
+    var arr = ST.meters || [];
+    if (!arr.length) return Promise.reject(new Error("no-catalogue"));
+    var sig = meterSig(arr);
+    return NET.request("metersFast", LIVE.mk + "?t=" + Date.now(), {type:"json", timeout:9000, force:true})
+      .then(function(d){
+        if (!d || d.sig !== sig || typeof d.s !== "string" || d.s.length !== arr.length) {
+          throw new Error("catalogue-mismatch");
+        }
+        return d;
+      });
+  }
   function livePull(cb, force){
     if (!LIVE.on && !force) { if (cb) cb(false); return; }
     if (LIVE.busy) { if (cb) LIVE.cbs.push(cb); return; }
     LIVE.busy = true;
-    return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:18000, force:true})
-      .then(function(txt){
-        LIVE.busy = false; LIVE.ok = true; liveApply(txt); liveNext();
-        var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(true); });
-        if (cb) cb(true);
-      })
-      .catch(function(){
-        LIVE.busy = false; LIVE.ok = false; liveSub(); liveNext();
-        var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(false); });
-        if (cb) cb(false);
-      });
+    var fin = function(ok){
+      LIVE.busy = false; LIVE.ok = ok;
+      if (!ok) liveSub();
+      liveNext();
+      var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(ok); });
+      if (cb) cb(ok);
+    };
+    return liveFast().then(function(d){
+      liveApplyFast(d); fin(true);
+    }, function(){
+      return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:18000, force:true})
+        .then(function(txt){ liveApply(txt); fin(true); },
+              function(){ fin(false); });
+    });
   }
   function liveManual(){
     var btn = document.getElementById("mt-refresh"), fin = false;
@@ -1653,6 +1685,18 @@
       return livePull(null, true);
     }, {gap: 600000, min: 300000, max: 900000, visible: true, first: 600000});
   }
+  /* 壓縮包套用：按 index 逐個位寫入，唔使 parse 716 KB CSV */
+  function liveApplyFast(d){
+    var arr = ST.meters, s = d.s, j, v, seenVac = 0, seen = 0;
+    for (j = 0; j < arr.length; j++) {
+      v = s.charCodeAt(j) - 48;
+      if (v > 2) { v = -1; } else { seen++; if (v === 0) seenVac++; }
+      arr[j][3] = v;
+    }
+    LIVE.via = "worker";
+    LIVE.at = liveHMS(d.at) || liveTime();
+    liveTail(seen, seenVac);
+  }
   function liveApply(txt){
     var lines = txt.split("\n"), st = {}, i, n = 0, j, seenVac = 0;
     for (i = 1; i < lines.length; i++) {
@@ -1671,7 +1715,12 @@
       arr[j][3] = v === undefined ? -1 : v;
       if (arr[j][3] === 0) seenVac++;
     }
+    LIVE.via = "csv";
     LIVE.at = liveTime();
+    liveTail(n, seenVac);
+  }
+  /* 兩條路共通尾巴：清快取、寫 ST.live、重畫 */
+  function liveTail(n, seenVac){
     MI.cache = null;
     CF.mc = {};
     if (document.getElementById("p-cafe") && document.getElementById("p-cafe").classList.contains("on")) renderCafes();
@@ -1679,10 +1728,8 @@
     if (ST.mm) ST.mm.last_update = "即時 " + LIVE.at;
     var sm = document.getElementById("s-meter");
     if (sm) hudMeter();
-    if (ST.map && arr.length) {
-      drawMeters();
-    }
-    wtCheck(arr);
+    if (ST.map && ST.meters && ST.meters.length) drawMeters();
+    wtCheck(ST.meters || []);
     if (document.getElementById("p-meter").classList.contains("on")) renderMeters();
     else liveSub();
   }

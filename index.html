@@ -1083,7 +1083,7 @@ setInterval(loadRadar, 720000);
     <div class="cf-note">
       按街道分組，預設按「現在空置位」多寡排序，撳街名可展開該街每個位。<br>
       「☆ 提醒」可設整條街、整個地區或單一位；狀態由佔用中變空置即通知。<br>
-      面板開着時直連運輸署即時數據（有提醒 75 秒、其他 3 分鐘）；收起後靠每 10 分鐘更新的資料。<br>
+      面板開着時取運輸署即時數據（有提醒 75 秒、其他 3 分鐘；經 HK Live 中繼壓縮，一次約 2.8 KB，連唔到才直拉原始 CSV）；收起後靠每 10 分鐘更新的資料。<br>
       預設只顯示<b>私家車</b>位（運輸署「任何車輛 A」）；貨車位、旅遊巴位私家車不可泊，要用時先撳上面嘅種類。
     </div>
   </div>
@@ -1223,7 +1223,14 @@ setInterval(loadRadar, 720000);
     </ul>
 
     <h3 class="wn-h">更新紀錄</h3>
-    <div class="wn-day"><span class="d">2026-12-04</span><span class="t">露天停車場 · OSM 標記 · 「露天」過濾 <span class="wn-tag">最新</span></span></div>
+    <div class="wn-day"><span class="d">2026-12-07</span><span class="t">咪錶壓縮傳輸 · 更新時間修復 <span class="wn-tag">最新</span></span></div>
+    <ul class="wn-list">
+      <li><b>咪錶數據壓縮 34 倍</b>：以前每次更新要拉運輸署 716 KB CSV，現在由 Worker 先壓成一個 20,770 字元狀態串（每個位 0 空置／1 佔用／3 政府未提供），gzip 後約 <b>2.8 KB</b>，手機更新快、慳數據；壓縮包連唔到或版本對不上（signature 核對）就自動回落直拉 CSV，唔會冇數。</li>
+      <li><b>咪錶「更新」時間唔再顯示舊年份</b>：政府 CSV 時間有兩種寫法，舊版用字串比較，令 <code>12/29/2025</code> 排贏 <code>12/07/2026</code>，最後更新一直卡在 2025 年；現在一律 parse 成日期再比。</li>
+      <li><b>手動 ↻ 唔再「全盤報失敗」</b>：以前停車場同咪錶兩條線任何一條失敗都會彈「更新失敗」；現在分四種情況報（兩邊都成功／只咪錶成功／只停車場成功／兩邊都失敗），並保留最後成功時間。</li>
+    </ul>
+
+    <div class="wn-day"><span class="d">2026-12-04</span><span class="t">露天停車場 · OSM 標記 · 「露天」過濾</span></div>
     <ul class="wn-list">
       <li><b>新增「露天」過濾</b>：停車場圖層多一粒「露天」掣，同「只看有空位」可同時開（交集）。實測 <b>218 個場</b>被標為露天。</li>
       <li><b>兩個來源分級</b>：7 個場名稱本身寫明「露天／室外」，popup 標「· 名稱」（確定）；其餘 211 個靠 OpenStreetMap <code>parking=surface</code> 圖層 80 米內配對，popup 標「· OSM 非官方」。</li>
@@ -3199,14 +3206,21 @@ setInterval(loadRadar, 720000);
     });
   }
 
-  /* ---------- 咪錶即時（面板開住時直連運輸署 CSV） ---------- */
+  /* ---------- 咪錶即時（壓縮包優先，失敗才直連運輸署 CSV） ---------- */
   var LIVE = {
     url: "https://resource.data.one.gov.hk/td/psiparkingspaces/occupancystatus/occupancystatus.csv",
-    timer: null, on: false, at: "", ok: null, busy: false, cbs: [], manual: false
+    mk: "https://hk-live-push.hklive.workers.dev/meters",
+    timer: null, on: false, at: "", ok: null, busy: false, cbs: [], manual: false, via: ""
   };
   function liveTime(){
     var d = new Date(Date.now() + 8 * 3600000);
     return d.toISOString().slice(11, 19);
+  }
+  /* 壓縮包嘅 at 係 ISO（UTC），要轉返香港時分秒 */
+  function liveHMS(iso){
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return "";
+    return new Date(t + 8 * 3600000).toISOString().slice(11, 19);
   }
   function liveGap(){
     var c = navigator.connection || {};
@@ -3218,7 +3232,7 @@ setInterval(loadRadar, 720000);
     if (LIVE.on) {
       var gap = liveGap(), lab = gap < 120000 ? Math.round(gap / 1000) + " 秒" : Math.round(gap / 60000) + " 分鐘";
       s += LIVE.ok === false ? "；即時更新失敗，稍後自動重試" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "")
-        : "；直連運輸署，每 " + lab + "自動更新" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "…");
+        : "；" + (LIVE.via === "csv" ? "直連運輸署" : "經 HK Live 中繼運輸署") + "，每 " + lab + "自動更新" + (LIVE.at ? "（最後 " + LIVE.at + "）" : "…");
     } else {
       s += "；資料每 10 分鐘更新";
     }
@@ -3242,21 +3256,46 @@ setInterval(loadRadar, 720000);
     liveSub();
   }
   function liveNext(){ /* 排程已交 NET.poll，保留空殼兼容舊呼叫點 */ }
+  /* 壓縮包：Worker 回一個 20,770 字元狀態串，次序＝data/meters.json 的 spaces，
+     所以直接按 index 對位。sig（FNV-1a）對不上＝兩邊 catalogue 版本唔同，即刻回落 CSV。 */
+  function meterSig(arr){
+    var h = 2166136261, i, k, s;
+    for (i = 0; i < arr.length; i++) {
+      s = String(arr[i][0]);
+      for (k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); }
+    }
+    return (h >>> 0).toString(36);
+  }
+  function liveFast(){
+    var arr = ST.meters || [];
+    if (!arr.length) return Promise.reject(new Error("no-catalogue"));
+    var sig = meterSig(arr);
+    return NET.request("metersFast", LIVE.mk + "?t=" + Date.now(), {type:"json", timeout:9000, force:true})
+      .then(function(d){
+        if (!d || d.sig !== sig || typeof d.s !== "string" || d.s.length !== arr.length) {
+          throw new Error("catalogue-mismatch");
+        }
+        return d;
+      });
+  }
   function livePull(cb, force){
     if (!LIVE.on && !force) { if (cb) cb(false); return; }
     if (LIVE.busy) { if (cb) LIVE.cbs.push(cb); return; }
     LIVE.busy = true;
-    return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:18000, force:true})
-      .then(function(txt){
-        LIVE.busy = false; LIVE.ok = true; liveApply(txt); liveNext();
-        var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(true); });
-        if (cb) cb(true);
-      })
-      .catch(function(){
-        LIVE.busy = false; LIVE.ok = false; liveSub(); liveNext();
-        var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(false); });
-        if (cb) cb(false);
-      });
+    var fin = function(ok){
+      LIVE.busy = false; LIVE.ok = ok;
+      if (!ok) liveSub();
+      liveNext();
+      var cbs = LIVE.cbs.splice(0); cbs.forEach(function(f){ f(ok); });
+      if (cb) cb(ok);
+    };
+    return liveFast().then(function(d){
+      liveApplyFast(d); fin(true);
+    }, function(){
+      return NET.request("meters", LIVE.url + "?t=" + Date.now(), {type:"text", timeout:18000, force:true})
+        .then(function(txt){ liveApply(txt); fin(true); },
+              function(){ fin(false); });
+    });
   }
   function liveManual(){
     var btn = document.getElementById("mt-refresh"), fin = false;
@@ -3286,6 +3325,18 @@ setInterval(loadRadar, 720000);
       return livePull(null, true);
     }, {gap: 600000, min: 300000, max: 900000, visible: true, first: 600000});
   }
+  /* 壓縮包套用：按 index 逐個位寫入，唔使 parse 716 KB CSV */
+  function liveApplyFast(d){
+    var arr = ST.meters, s = d.s, j, v, seenVac = 0, seen = 0;
+    for (j = 0; j < arr.length; j++) {
+      v = s.charCodeAt(j) - 48;
+      if (v > 2) { v = -1; } else { seen++; if (v === 0) seenVac++; }
+      arr[j][3] = v;
+    }
+    LIVE.via = "worker";
+    LIVE.at = liveHMS(d.at) || liveTime();
+    liveTail(seen, seenVac);
+  }
   function liveApply(txt){
     var lines = txt.split("\n"), st = {}, i, n = 0, j, seenVac = 0;
     for (i = 1; i < lines.length; i++) {
@@ -3304,7 +3355,12 @@ setInterval(loadRadar, 720000);
       arr[j][3] = v === undefined ? -1 : v;
       if (arr[j][3] === 0) seenVac++;
     }
+    LIVE.via = "csv";
     LIVE.at = liveTime();
+    liveTail(n, seenVac);
+  }
+  /* 兩條路共通尾巴：清快取、寫 ST.live、重畫 */
+  function liveTail(n, seenVac){
     MI.cache = null;
     CF.mc = {};
     if (document.getElementById("p-cafe") && document.getElementById("p-cafe").classList.contains("on")) renderCafes();
@@ -3312,10 +3368,8 @@ setInterval(loadRadar, 720000);
     if (ST.mm) ST.mm.last_update = "即時 " + LIVE.at;
     var sm = document.getElementById("s-meter");
     if (sm) hudMeter();
-    if (ST.map && arr.length) {
-      drawMeters();
-    }
-    wtCheck(arr);
+    if (ST.map && ST.meters && ST.meters.length) drawMeters();
+    wtCheck(ST.meters || []);
     if (document.getElementById("p-meter").classList.contains("on")) renderMeters();
     else liveSub();
   }
