@@ -53,17 +53,19 @@ async function cacheFirst(req, cache){
   var hit = await c.match(k);
   if (hit) return hit;
   var r = await fetch(req);
-  if (r && r.ok) c.put(k, r.clone());
+  /* <script>/<img> 嘅跨網域請求係 opaque，ok=false 但一樣要存 */
+  if (r && (r.ok || r.type === "opaque")) c.put(k, r.clone());
   return r;
 }
 
-/* 雷達圖：URL 帶時間戳，內容唔會再變；只留最近 60 格，唔會爆 storage */
+/* 雷達圖：URL 帶時間戳，內容唔會再變；只留最近 60 格，唔會爆 storage。
+   天文台圖冇 CORS header，response 係 opaque（status 0、ok=false），所以要特別放行。 */
 async function picFirst(req){
   var c = await caches.open(PIC), k = ckey(new URL(req.url));
   var hit = await c.match(k);
   if (hit) return hit;
   var r = await fetch(req);
-  if (r && r.ok) {
+  if (r && (r.ok || r.type === "opaque")) {
     await c.put(k, r.clone());
     var ks = await c.keys();
     if (ks.length > 60) for (var i = 0; i < ks.length - 60; i++) await c.delete(ks[i]);
