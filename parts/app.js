@@ -851,7 +851,6 @@
     new maplibregl.Popup({maxWidth:"270px"}).setLngLat(lnglat)
       .setHTML('<div class="pp"><h4>'+esc(q.s||"路邊泊車位")+'</h4>'
         + '<div class="sub">'+esc(q.d||"")+' · 位號 '+esc(q.id)+'</div>'
-        + '<div class="row"><span>車輛種類</span><span>'+esc(vtLabel(q.vt))+'</span></div>'
         + '<div class="row"><span>狀態</span><span style="color:'+(st===1?"#ff6b78":st===0?"#54d8c4":"#8fa3ad")+'">'
         + (st===1?"佔用中":st===0?"空置":"暫無讀數")+'</span></div>'
         + '<div class="row"><span>更新</span><span>'+esc((ST.mm && (ST.mm.last_update || ST.mm.generated)) || (ST.live && ST.live.at ? "即時 " + ST.live.at : "—"))+'</span></div>'
@@ -937,7 +936,7 @@
     if (TG.surface) f.push(["==",["get","sf"],1]);
     var fexpr = !f.length ? null : (f.length === 1 ? f[0] : ["all"].concat(f));
     map.setFilter("park-icon", fexpr); map.setFilter("park-halo", fexpr);
-    if (map.getLayer("meter-dot") && MI) map.setFilter("meter-dot", meterFilter());
+    /* 咪錶只收私家車位（運輸署 A 類），地圖唔使再按車種過濾 */
     vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp);
   }
   [["tg-parks","parks"],["tg-meters","meters"],["tg-cafes","cafes"],
@@ -1345,53 +1344,21 @@
     });
   }
 
-  /* ---------- 咪錶位：按街道分組的清單 ---------- */
-  var MI = {q:"", dist:"", free:false, shown:24, size:24, open:"", sp:30, cache:null,
-    vt: (function(){ try { return localStorage.getItem("hk_mt_vt") || "A"; } catch(e){ return "A"; } })()};
-  var VTL = {A:"私家車（任何車輛）", G:"貨車", C:"旅遊巴"};
-  function vtLabel(v){ return VTL[v] || "未標示"; }
-  function vtOk(m){
-    if (!MI.vt) return true;
-    if (MI.vt === "#") return !VTL[m[6]];
-    return m[6] === MI.vt;
-  }
-  function meterFilter(){
-    if (!MI.vt) return null;
-    if (MI.vt === "#") return ["match",["get","vt"],"A",false,"G",false,"C",false,true];
-    return ["match",["get","vt"], MI.vt, true, false];
-  }
+  /* ---------- 咪錶位：按街道分組的清單（只收私家車位） ---------- */
+  var MI = {q:"", dist:"", free:false, shown:24, size:24, open:"", sp:30, cache:null};
   function hudMeter(){
-    var v = 0, n = 0;
+    var v = 0;
     (ST.meters || []).forEach(function(m){
-      if (!vtOk(m)) return;
-      n++;
       if (NET.num(m[3], -1) === 0) v++;
     });
     var sm = document.getElementById("s-meter"); if (sm) sm.textContent = num(v);
-    var lb = document.getElementById("s-meter-lb");
-    if (lb) lb.textContent = MI.vt === "A" ? "私家車位剩餘" : "路邊感應位剩餘";
     var ob = document.getElementById("open-meter");
-    if (ob && n) ob.textContent = "咪錶 " + num(n);
+    if (ob && ST.meters && ST.meters.length) ob.textContent = "咪錶 " + num(ST.meters.length);
     return v;
-  }
-  function renderVtChips(){
-    var el = document.getElementById("mt-vt");
-    if (!el) return;
-    var arr = ST.meters || [], c = {all:arr.length, A:0, G:0, C:0, x:0};
-    arr.forEach(function(m){
-      if (m[6] === "A") c.A++; else if (m[6] === "G") c.G++; else if (m[6] === "C") c.C++; else c.x++;
-    });
-    var opts = [["A", "私家車", c.A], ["G", "貨車", c.G], ["C", "旅遊巴", c.C], ["", "全部", c.all]];
-    if (c.x) opts.push(["#", "未標示", c.x]);
-    el.innerHTML = opts.map(function(o){
-      var on = MI.vt === o[0];
-      return '<button class="mt-vtbtn' + (on ? " on" : "") + '" data-mvt="' + o[0] + '"'
-        + ' aria-pressed="' + (on ? "true" : "false") + '">' + o[1] + '<em>' + num(o[2]) + '</em></button>';
-    }).join("");
   }
   function meterCache(){
     if (MI.cache) return MI.cache;
-    var g = {}, arr = (ST.meters || []).filter(vtOk), vac = 0;
+    var g = {}, arr = ST.meters || [], vac = 0;
     arr.forEach(function(m){
       if (Number(m[3]) === 0) vac++;
       var s = m[4] || "（未列街道）", d = m[5] || "", k = s + "|" + d;
@@ -1477,7 +1444,6 @@
     }).sort(function(a, b){ return (b.v - a.v) || (b.n - a.n) || (a.s > b.s ? 1 : -1); });
 
     liveSub();
-    renderVtChips();
     document.getElementById("mt-count").textContent =
       "符合 " + rows.length + " 條街道" + (MI.q || MI.dist || MI.free ? "" : "，按空置位排序");
 
@@ -1540,15 +1506,6 @@
       this.setAttribute("aria-expanded", box.classList.contains("min") ? "false" : "true");
     });
     document.addEventListener("click", function(e){
-      var vt = e.target.closest && e.target.closest("[data-mvt]");
-      if (vt) {
-        MI.vt = vt.getAttribute("data-mvt");
-        try { localStorage.setItem("hk_mt_vt", MI.vt); } catch(err){}
-        MI.cache = null; MI.open = ""; MI.shown = MI.size;
-        applyToggles(); hudMeter();
-        renderMeters();
-        return;
-      }
       var m = e.target.closest && e.target.closest("[data-ms]");
       if (m) {
         var k = m.getAttribute("data-ms");

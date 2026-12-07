@@ -165,6 +165,10 @@ for r in spaces:
     lat, lng = r.get("Latitude"), r.get("Longitude")
     if not sid or not lat or not lng:
         continue
+    # 只收私家車位（A＝任何車輛）。貨車 G、旅遊巴 C 私家車泊唔到，唔再收錄。
+    vt = (r.get("VehicleType") or "").strip().upper()
+    if vt != "A":
+        continue
     try:
         la, lo = round(float(lat), 5), round(float(lng), 5)
     except ValueError:
@@ -173,7 +177,7 @@ for r in spaces:
         sid, la, lo, occ.get(sid, -1),
         (r.get("Street_tc") or "").strip(),
         (r.get("District_tc") or "").strip(),
-        (r.get("VehicleType") or "").strip(),  # A=私家車 G=貨車 C=旅遊巴（前端靠呢個過濾）
+        "A",  # 前端只按街／區分組，車種固定私家車
     ])
 
 with open(os.path.join(OUT, "meters.json"), "w", encoding="utf-8") as fh:
