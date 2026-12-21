@@ -51,8 +51,26 @@ RULES = [("t", "amenity", "toilets"), ("m", "railway", "subway_entrance"),
          ("f", "amenity", "fuel"), ("h", "amenity", "hospital")]
 LABEL = {"t": "公共廁所", "m": "地鐵站出入口", "f": "油站", "h": "醫院"}
 
+# 邊境站豁免框（2026-12 加入）：羅湖站、落馬洲站站體完全在香港境內，但座標在多邊形
+# 北界（22.51–22.52）之外，被 inside() 連站帶出口一齊濾走。這裡只放兩個貼身方框，
+# 主多邊形一動不動，方框以外嘅深圳設施（深圳站、罗湖、人民南、福田口岸站及其 C/D/E
+# 出口）一律仍然唔收。(south, west, north, east)
+BORDER_BOXES = [
+    (22.5260, 114.1090, 22.5315, 114.1180),   # 羅湖站
+    (22.5125, 114.0630, 22.5170, 114.0690),   # 落馬洲站
+]
+
+
+def in_border_box(lon, lat):
+    for s, w, n, e in BORDER_BOXES:
+        if s <= lat <= n and w <= lon <= e:
+            return True
+    return False
+
 
 def inside(lon, lat):
+    if in_border_box(lon, lat):
+        return True
     n, c, j = len(HK_POLY), False, len(HK_POLY) - 1
     for i in range(n):
         xi, yi = HK_POLY[i]
