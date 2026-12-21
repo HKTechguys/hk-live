@@ -18,6 +18,8 @@ jobs:
           python-version: "3.11"
       - name: Refresh facilities from OpenStreetMap
         run: python tools/refresh_facilities.py
+        # 腳本自己會等 Overpass（公開端點常 502 at capacity），內部預算 25 分鐘
+        timeout-minutes: 30
       - name: Commit if changed
         run: |
           git config user.name "hk-live-bot"

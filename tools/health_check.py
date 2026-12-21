@@ -85,9 +85,10 @@ def age_hours(val):
 
 
 def check_data():
+    # facilities 每週更新：14 日（336h）冇動就警告，30 日（720h）當致命
     for name, limit_h, fatal_h in (("cafes.json", 36, 96), ("parking.json", 12, 48),
                                    ("meters.json", 12, 48), ("park_fees.json", 240, 480),
-                                   ("facilities.json", 720, 2160)):
+                                   ("facilities.json", 336, 720)):
         p = os.path.join(ROOT, "data", name)
         if not os.path.exists(p):
             problems.append("data/%s 唔存在" % name)

@@ -8,11 +8,18 @@
 做法：用 bbox 抓（比 area 查詢輕，Overpass 公用 server 較易成功），
       再用粗略香港邊界多邊形隔走深圳／內地結果。
 
+容錯（2026-12 加入，因為公開 Overpass 常回 502 at capacity）：
+  * 逐類獨立：某一類拉唔到就沿用舊檔該類資料，唔會拖死其餘三類。
+  * 站名（stations）拉唔到只影響出口 popup 嘅站名，唔會令整個 job 失敗；
+    出口用舊檔同座標嘅站名補返。
+  * 只有四類全軍覆沒才 exit 1（真係冇更新到）；部分成功照寫檔並印 WARN。
+  * 400（語法錯）即時放棄，唔浪費時間重試。
+
 用法：
   python tools/refresh_facilities.py            # 更新 data/facilities.json
   python tools/refresh_facilities.py --dry-run  # 只印統計，唔寫檔
 """
-import json, os, re, sys, time, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,10 +28,15 @@ HKT = timezone(timedelta(hours=8))
 
 BBOX = "22.14,113.82,22.57,114.45"
 ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass-api.de/api/interpreter",                    # 官方，最新最齊
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",     # 全星球鏡像，實測最齊
+    "https://overpass.kumi.systems/api/interpreter",               # 常壞，排後
+    "https://overpass.private.coffee/api/interpreter",             # 常壞／資料較舊，排最後
 ]
+# 公開端點繁忙時係「即時 502 at capacity」，所以要有耐性：官方站 4 輪（約 4 分鐘）+
+# 三個備援各 1 輪。排在 GitHub Actions 上，慢少少冇問題，最緊要唔好紅。
+START = time.time()
+BUDGET = 25 * 60          # 整支腳本最多試 25 分鐘，之後其餘類別直接沿用舊資料
 
 # 香港粗略邊界（lon,lat），只作隔走深圳／內地結果；北界故意壓低少少
 HK_POLY = [
@@ -51,34 +63,73 @@ def inside(lon, lat):
     return c
 
 
+def _brief(body):
+    """把回覆壓成一句，方便喺 Actions log 一眼睇到真原因。"""
+    txt = body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
+    m = re.search(r"Error</strong>:\s*(.{0,160})", txt, re.S)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip()
+    if "<html" in txt[:200].lower():
+        t = re.search(r"<h1>(.{0,80})</h1>", txt, re.S)
+        return "HTML " + (re.sub(r"\s+", " ", t.group(1)).strip() if t else txt[120:280].strip())
+    return re.sub(r"\s+", " ", txt)[:160]
+
+
 def fetch_q(q, label):
+    """拉一條 Overpass 查詢；失敗回 None（唔再 raise，等呼叫方自己決定保留舊資料）。
+
+    次序：先死等官方 overpass-api.de（數據最新最齊），真係唔通才輪到備援鏡像。
+    備援鏡像試過資料庫重建中會少新設施（2026-12 實測：private.coffee 少咗
+    啟德醫院、養和東區醫療中心），所以只作最後手段。"""
     data = urllib.parse.urlencode({"data": q}).encode()
-    last = None
-    for attempt in range(6):
-        ep = ENDPOINTS[attempt % len(ENDPOINTS)]
-        try:
-            req = urllib.request.Request(ep, data=data, headers={
-                "User-Agent": "hk-live/1.0 (refresh_facilities.py)",
-                "Accept": "application/json",
-                "Content-Type": "application/x-www-form-urlencoded",
-            })
-            with urllib.request.urlopen(req, timeout=180) as r:
-                raw = r.read()
-            if len(raw) > 2000:
-                return json.loads(raw.decode("utf-8"))
-            last = "HTTP %s / %d bytes" % (r.status, len(raw))
-        except Exception as e:
-            last = "%s: %s" % (ep, e)
-        time.sleep(15 * (attempt + 1))
-    raise SystemExit("%s 抓唔到：%s" % (label, last))
+    last = "未試過"
+    plan = [(ENDPOINTS[0], 4)]                       # 官方：4 輪，總共等約 4 分鐘
+    plan += [(ep, 1) for ep in ENDPOINTS[1:]]         # 備援：各 1 輪
+    for ep, rounds in plan:
+        for i in range(rounds):
+            if time.time() - START > BUDGET:
+                print("  %s 超出 25 分鐘預算，停止重試" % label)
+                return None
+            try:
+                req = urllib.request.Request(ep, data=data, headers={
+                    "User-Agent": "hk-live/1.0 (refresh_facilities.py)",
+                    "Accept": "application/json",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                })
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    raw = r.read()
+                try:
+                    js = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    last = "%s 回 %d bytes 唔係 JSON：%s" % (ep, len(raw), _brief(raw))
+                else:
+                    if "elements" in js:
+                        note = "" if ep == ENDPOINTS[0] else "（備援鏡像，資料可能較舊）"
+                        print("  %s <- %s (%d elements)%s" % (label, ep, len(js["elements"]), note))
+                        return js
+                    last = "%s JSON 冇 elements：%s" % (ep, _brief(raw))
+            except urllib.error.HTTPError as e:
+                body = e.read()
+                last = "HTTP %s %s | %s" % (e.code, ep, _brief(body))
+                if e.code == 400:          # 語法錯，重試冇用
+                    print("  %s 語法錯，放棄：%s" % (label, last))
+                    return None
+            except Exception as e:
+                last = "%s %s: %s" % (ep, type(e).__name__, str(e)[:80])
+            print("  %s 失敗(第 %d 輪 %s)：%s" % (label, i + 1, ep.split("/")[2], last))
+            time.sleep(min(20 + 25 * i, 120))
+    print("  %s 最終失敗：%s" % (label, last))
+    return None
 
 
 def fetch(ty, key, val):
-    return fetch_q("[out:json][timeout:120];nwr[%s=%s](%s);out center tags;" % (key, val, BBOX), ty)
+    return fetch_q("[out:json][timeout:120];nwr[%s=%s](%s);out center tags;" % (key, val, BBOX), LABEL[ty])
 
 
+# 只查 node + way：relation 版本（relation[railway=station]）會被公開端點即時 502 拒，
+# 而且香港 100 個站全部都有 node／way 代表，唔需要 relation。
 STATIONS_Q = ("[out:json][timeout:180];(node[railway=station](%s);"
-              "way[railway=station](%s);relation[railway=station](%s));out center tags;" % (BBOX, BBOX, BBOX))
+              "way[railway=station](%s););out center tags;" % (BBOX, BBOX))
 
 
 CJK = re.compile(r"[\u3400-\u9fff]")
@@ -217,13 +268,51 @@ def extra_of(tags, ty):
     return str(tags.get("brand") or tags.get("operator") or "").strip()[:24]
 
 
+def load_old():
+    """舊檔 items（用嚟喺某一類拉唔到時沿用）。"""
+    try:
+        d = json.load(open(OUT, encoding="utf-8"))
+        return d.get("items") or []
+    except Exception:
+        return []
+
+
 def main():
     dry = "--dry-run" in sys.argv
     items, seen, stats = [], set(), {}
-    stations = build_stations(fetch_q(STATIONS_Q, "stations"))
-    print("stations=%d" % len(stations))
+    old = load_old()
+    oldBy = {}
+    for it in old:
+        if it and len(it) >= 7:
+            oldBy.setdefault(it[0], []).append(it)
+
+    stations = []
+    js = fetch_q(STATIONS_Q, "stations")
+    if js:
+        stations = build_stations(js)
+    print("stations=%d%s" % (len(stations), "" if js else "（拉唔到，出口站名用舊檔補）"))
+
+    # 舊檔出口座標 → 站名：stations 拉唔到時用嚟補返站名
+    oldSt = {}
+    for it in oldBy.get("m", []):
+        if it[6]:
+            oldSt[(round(float(it[2]), 4), round(float(it[3]), 4))] = it[6]
+
+    failed = []
     for ty, key, val in RULES:
         js = fetch(ty, key, val)
+        if js is None:
+            failed.append(ty)
+            oldIts = oldBy.get(ty, [])
+            print("  %s 沿用舊檔 %d 筆" % (LABEL[ty], len(oldIts)))
+            for it in oldIts:
+                dk = (ty, str(it[1]).lower(), round(float(it[2]), 3), round(float(it[3]), 3))
+                if dk in seen:
+                    continue
+                seen.add(dk)
+                items.append(list(it))
+            stats[ty] = len(oldIts)
+            continue
         keep = 0
         for el in js.get("elements", []):
             tags = el.get("tags") or {}
@@ -239,7 +328,11 @@ def main():
                 continue
             seen.add(dk)
             keep += 1
-            st = nearest_station(float(lon), float(lat), stations) if ty == "m" and stations else ""
+            st = ""
+            if ty == "m":
+                st = nearest_station(float(lon), float(lat), stations) if stations else ""
+                if not st:
+                    st = oldSt.get((round(float(lat), 4), round(float(lon), 4)), "")
             items.append([ty, nm, round(float(lat), 6), round(float(lon), 6),
                           extra_of(tags, ty), code_of(tags, ty), st])
         stats[ty] = keep
@@ -258,21 +351,26 @@ def main():
         "items": items,
     }
     print("counts=%s total=%d" % (counts, len(items)))
+    if failed:
+        print("WARN: %s 今次拉唔到，已沿用舊資料" % "、".join(LABEL[t] for t in failed))
+    if len(failed) == len(RULES):
+        print("FAIL: 四類全部拉唔到，完全冇新資料（Overpass 應該死咗）")
+        return 1
     if dry:
-        return
+        return 0
 
     if os.path.exists(OUT):
         try:
-            old = json.load(open(OUT, encoding="utf-8"))
-            if old.get("items") == items:
+            if load_old() == items:
                 print("no change, skip write")
-                return
+                return 0
         except Exception:
             pass
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print("wrote %s (%d bytes)" % (OUT, os.path.getsize(OUT)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
