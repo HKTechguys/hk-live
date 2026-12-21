@@ -6,7 +6,7 @@
   /* 統一網絡層（parts/net.js）：timeout / 去重 / 亂序校驗 / 退避輪詢 / 節流 */
   var NET = window.HKNET;
   var TG = { parks:true, meters:true, cafes:false, trails:false, posts:false, free:false, surface:false,
-             toilets:false, mtr:false, fuel:false, hosp:false };
+             toilets:false, mtr:false, fuel:false, hosp:false, aed:false };
   var HL = -1;
   var LVC = {"易行":"#54d8c4","普通":"#ffd166","費力":"#ff9f43","難行":"#ff6b78",
              "非常難行":"#ff4d8d","未列入":"#3a4757"};
@@ -86,8 +86,8 @@
   }
 
   /* 設施徽章：同 P／咖啡杯同一套圓底視覺，用文字代替圖形（唔靠 glyph font） */
-  var FACC = {t:"#3b82f6", m:"#e11d48", f:"#f59e0b", h:"#8b5cf6"};
-  var FACG = {t:"WC", m:"M", f:"F", h:"H"};
+  var FACC = {t:"#3b82f6", m:"#e11d48", f:"#f59e0b", h:"#8b5cf6", a:"#22c55e"};
+  var FACG = {t:"WC", m:"M", f:"F", h:"H", a:"AED"};
   function facIconImg(k){
     var S = 48, cv = document.createElement("canvas");
     cv.width = cv.height = S;
@@ -96,7 +96,7 @@
     g.fillStyle = FACC[k]; g.fill();
     g.lineWidth = 5; g.strokeStyle = "rgba(7,10,16,.92)"; g.stroke();
     g.fillStyle = "#ffffff";
-    g.font = "700 " + (k === "t" ? 19 : 24) + "px 'PingFang HK','Microsoft JhengHei',Arial,sans-serif";
+    g.font = "700 " + (k === "t" ? 19 : (k === "a" ? 14 : 24)) + "px 'PingFang HK','Microsoft JhengHei',Arial,sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(FACG[k], r, r + 1);
     return g.getImageData(0, 0, S, S);
@@ -361,7 +361,8 @@
     [["t",14,"fac-t",[.42,.62,.86]],
      ["m",13,["concat","ex-",["get","r"]],[.58,.8,1.0]],
      ["f",13,["concat","fu-",["get","r"]],[.42,.58,.78]],
-     ["h",11,"fac-h",[.42,.62,.86]]].forEach(function(c){
+     ["h",11,"fac-h",[.42,.62,.86]],
+     ["a",14,"fac-a",[.40,.58,.80]]].forEach(function(c){
       var k = c[0], sz = c[3];
       map.addLayer({
         id:"fac-" + k, type:"symbol", source:"fac", minzoom:c[1], filter:["==",["get","ty"],k],
@@ -381,9 +382,10 @@
     map.on("click","fac-m", function(e){ facPopup(e); });
     map.on("click","fac-f", function(e){ facPopup(e); });
     map.on("click","fac-h", function(e){ facPopup(e); });
+    map.on("click","fac-a", function(e){ facPopup(e); });
     map.on("click","post-dot", function(e){ postPopup(e); });
     map.on("click","trail-line", function(e){ trailPopup(e); });
-    ["park-icon","meter-dot","cafe-dot","fac-t","fac-m","fac-f","fac-h","post-dot","trail-line"].forEach(function(id){
+    ["park-icon","meter-dot","cafe-dot","fac-t","fac-m","fac-f","fac-h","fac-a","post-dot","trail-line"].forEach(function(id){
       map.on("mouseenter", id, function(){ map.getCanvas().style.cursor = "pointer"; });
       map.on("mouseleave", id, function(){ map.getCanvas().style.cursor = ""; });
     });
@@ -878,7 +880,7 @@
       .addTo(ST.map);
   }
 
-  var FACN = {t:"公共廁所", m:"地鐵站出入口", f:"油站", h:"醫院"};
+  var FACN = {t:"公共廁所", m:"地鐵站出入口", f:"油站", h:"醫院", a:"心臟去顫器"};
   var BRNAME = {shell:"Shell（蜆殼）", esso:"Esso（埃索）", caltex:"Caltex（加德士）",
                 sinopec:"Sinopec（中石化）", petrochina:"中石油", cnooc:"中海油", other:""};
   function facPopup(e){
@@ -939,7 +941,7 @@
     var fexpr = !f.length ? null : (f.length === 1 ? f[0] : ["all"].concat(f));
     map.setFilter("park-icon", fexpr); map.setFilter("park-halo", fexpr);
     /* 咪錶只收私家車位（運輸署 A 類），地圖唔使再按車種過濾 */
-    vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp);
+    vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp); vis("fac-a", TG.aed);
   }
   [["tg-parks","parks"],["tg-meters","meters"],["tg-cafes","cafes"],
    ["tg-free","free"],["tg-surface","surface"]].forEach(function(pair){
@@ -976,7 +978,7 @@
     var b = document.getElementById("pk-fac"), sub = document.getElementById("pk-fac-sub");
     if (!b || !sub) return;
     var pairs = [["tg-toilets","toilets","廁所"],["tg-mtr","mtr","地鐵出口"],
-                 ["tg-fuel","fuel","油站"],["tg-hosp","hosp","醫院"]];
+                 ["tg-fuel","fuel","油站"],["tg-hosp","hosp","醫院"],["tg-aed","aed","AED"]];
     var lbl = b.querySelector(".lbl"), sum = b.querySelector(".sub");
     function paint(){
       var on = [];
@@ -985,7 +987,7 @@
         if (el) el.setAttribute("aria-pressed", TG[p[1]]);
         if (TG[p[1]]) on.push(p[2]);
       });
-      sum.textContent = on.length ? on.join(" · ") : "廁所 · 出口 · 油站 · 醫院";
+      sum.textContent = on.length ? on.join(" · ") : "廁所 · 出口 · 油站 · 醫院 · AED";
       lbl.textContent = (b.getAttribute("aria-expanded") === "true" ? "▾" : "▸") + " 設施";
     }
     b.addEventListener("click", function(){

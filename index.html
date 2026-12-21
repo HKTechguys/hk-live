@@ -1015,13 +1015,14 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     <button id="open-meter" class="pk-list">咪錶 17,635</button>
     <button id="open-cafe" class="pk-list">Cafe 446</button>
     <button id="pk-fac" class="pk-fac" aria-expanded="false" aria-controls="pk-fac-sub">
-      <span class="lbl">▸ 設施</span><span class="sub">廁所 · 出口 · 油站 · 醫院</span>
+      <span class="lbl">▸ 設施</span><span class="sub">廁所 · 出口 · 油站 · 醫院 · AED</span>
     </button>
     <div id="pk-fac-sub" class="pk-fac-sub" hidden>
       <button id="tg-toilets" aria-pressed="false">廁所</button>
       <button id="tg-mtr" aria-pressed="false">地鐵出口</button>
       <button id="tg-fuel" aria-pressed="false">油站</button>
       <button id="tg-hosp" aria-pressed="false">醫院</button>
+      <button id="tg-aed" aria-pressed="false">AED</button>
     </div>
     <button id="open-info" class="pk-list pk-info">ⓘ 功能說明</button>
   </div>
@@ -1201,14 +1202,15 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       <li><b>資料來源</b>：Photon（photon.komoot.io，基於 OpenStreetMap），免費公用服務；慢或掛嘅時候只顯示本地結果。</li>
     </ul>
 
-    <h3 class="wn-h">⑧ 設施 · 廁所／地鐵出口／油站／醫院</h3>
+    <h3 class="wn-h">⑧ 設施 · 廁所／地鐵出口／油站／醫院／AED</h3>
     <ul class="wn-list">
-      <li>圖層面板新增<b>「設施」</b>一行：撳開見到 <b>廁所</b>、<b>地鐵出口</b>（有出口編號，例如「出口 B」）、<b>油站</b>、<b>醫院</b> 四個獨立開關，可同時開。</li>
-      <li>地圖上以徽章顯示：<b>WC</b>（藍圓）、<b>H</b>（紫圓）、地鐵出口直接寫<b>出口編號</b>（紅方牌，例如 <b>A1</b>、<b>D2</b>；無編號一律「M」）、油站用<b>品牌色長牌</b>（Shell 黃底紅字／Esso 白底藍框／Caltex 白底紅字／Sinopec 紅底白字／中石油 紅底黃字／其他「油」）。</li>
+      <li>圖層面板新增<b>「設施」</b>一行：撳開見到 <b>廁所</b>、<b>地鐵出口</b>（有出口編號，例如「出口 B」）、<b>油站</b>、<b>醫院</b>、<b>AED</b> 五個獨立開關，可同時開。</li>
+      <li>地圖上以徽章顯示：<b>WC</b>（藍圓）、<b>H</b>（紫圓）、<b>AED</b>（綠圓，心臟去顫器）、地鐵出口直接寫<b>出口編號</b>（紅方牌，例如 <b>A1</b>、<b>D2</b>；無編號一律「M」）、油站用<b>品牌色長牌</b>（Shell 黃底紅字／Esso 白底藍框／Caltex 白底紅字／Sinopec 紅底白字／中石油 紅底黃字／其他「油」）。</li>
       <li>地鐵出口 popup 會顯示<b>所屬站名</b>（例如「旺角站 · 出口 B1」、「旺角東站 · 出口 C」、「太子站 · 出口 A」），另附層數／輪椅通道。</li>
-      <li>廁所 zoom ≥ 14、出口／油站 ≥ 13、醫院 ≥ 11 才出現，避免全港一次畫幾千點。</li>
+      <li>醫院 popup 標明有無<b>急症室</b>（OSM <code>emergency=yes</code>）；AED popup 顯示室內／層數／24 小時。</li>
+      <li>廁所／AED zoom ≥ 14、出口／油站 ≥ 13、醫院 ≥ 11 才出現，避免全港一次畫幾千點。</li>
       <li>撳任何徽章見到名稱、類別（同油站品牌／醫院營運者／出口編號）以及一撳「路線」。</li>
-      <li><b>資料來源</b>：OpenStreetMap（ODbL），每週自動更新一次；廁所與油站屬社群記錄，可能有未收錄或已停用情況，只作位置參考。</li>
+      <li><b>資料來源</b>：OpenStreetMap（ODbL），每週自動更新一次；廁所、油站、AED 屬社群記錄，可能有未收錄或已停用情況，只作位置參考；緊急情況請直接打 999。</li>
     </ul>
 
     <h3 class="wn-h">⑨ 空位通知（Web Push，免費）</h3>
@@ -1231,7 +1233,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       <li><b>Cafe</b>：Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）——店名、地址、電話、營業時間、簡介由該站整理。</li>
       <li><b>山徑、標距柱</b>：漁農自然護理署遠足徑資料（hiking.gov.hk）。</li>
       <li><b>地圖底圖</b>：© OpenStreetMap contributors。</li>
-      <li><b>設施圖層</b>（公共廁所／地鐵站出入口／油站／醫院）：© OpenStreetMap contributors，ODbL 1.0 授權；由 Overpass API 每週抓取，只顯示名稱與位置。</li>
+      <li><b>設施圖層</b>（公共廁所／地鐵站出入口／油站／醫院／AED）：© OpenStreetMap contributors，ODbL 1.0 授權；由 Overpass API 每週抓取，只顯示名稱與位置。急症室標記與 AED 只作位置參考，緊急情況請即打 999。</li>
       <li><b>露天停車場標記</b>：© OpenStreetMap contributors，ODbL 1.0 授權（<code>amenity=parking</code> ＋ <code>parking=surface</code>）；每週由 Overpass API 抓取並與現有場做 80 米配對，只作「露天／非露天」參考，非官方資料。</li>
       <li>以上資料版權屬各自機構／作者所有，本 App 只作免費轉載參考；如機構想更正或要求下架，通知我們即時處理。</li>
     </ul>
@@ -1661,7 +1663,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
   /* 統一網絡層（parts/net.js）：timeout / 去重 / 亂序校驗 / 退避輪詢 / 節流 */
   var NET = window.HKNET;
   var TG = { parks:true, meters:true, cafes:false, trails:false, posts:false, free:false, surface:false,
-             toilets:false, mtr:false, fuel:false, hosp:false };
+             toilets:false, mtr:false, fuel:false, hosp:false, aed:false };
   var HL = -1;
   var LVC = {"易行":"#54d8c4","普通":"#ffd166","費力":"#ff9f43","難行":"#ff6b78",
              "非常難行":"#ff4d8d","未列入":"#3a4757"};
@@ -1741,8 +1743,8 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
   }
 
   /* 設施徽章：同 P／咖啡杯同一套圓底視覺，用文字代替圖形（唔靠 glyph font） */
-  var FACC = {t:"#3b82f6", m:"#e11d48", f:"#f59e0b", h:"#8b5cf6"};
-  var FACG = {t:"WC", m:"M", f:"F", h:"H"};
+  var FACC = {t:"#3b82f6", m:"#e11d48", f:"#f59e0b", h:"#8b5cf6", a:"#22c55e"};
+  var FACG = {t:"WC", m:"M", f:"F", h:"H", a:"AED"};
   function facIconImg(k){
     var S = 48, cv = document.createElement("canvas");
     cv.width = cv.height = S;
@@ -1751,7 +1753,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     g.fillStyle = FACC[k]; g.fill();
     g.lineWidth = 5; g.strokeStyle = "rgba(7,10,16,.92)"; g.stroke();
     g.fillStyle = "#ffffff";
-    g.font = "700 " + (k === "t" ? 19 : 24) + "px 'PingFang HK','Microsoft JhengHei',Arial,sans-serif";
+    g.font = "700 " + (k === "t" ? 19 : (k === "a" ? 14 : 24)) + "px 'PingFang HK','Microsoft JhengHei',Arial,sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(FACG[k], r, r + 1);
     return g.getImageData(0, 0, S, S);
@@ -2016,7 +2018,8 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     [["t",14,"fac-t",[.42,.62,.86]],
      ["m",13,["concat","ex-",["get","r"]],[.58,.8,1.0]],
      ["f",13,["concat","fu-",["get","r"]],[.42,.58,.78]],
-     ["h",11,"fac-h",[.42,.62,.86]]].forEach(function(c){
+     ["h",11,"fac-h",[.42,.62,.86]],
+     ["a",14,"fac-a",[.40,.58,.80]]].forEach(function(c){
       var k = c[0], sz = c[3];
       map.addLayer({
         id:"fac-" + k, type:"symbol", source:"fac", minzoom:c[1], filter:["==",["get","ty"],k],
@@ -2036,9 +2039,10 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     map.on("click","fac-m", function(e){ facPopup(e); });
     map.on("click","fac-f", function(e){ facPopup(e); });
     map.on("click","fac-h", function(e){ facPopup(e); });
+    map.on("click","fac-a", function(e){ facPopup(e); });
     map.on("click","post-dot", function(e){ postPopup(e); });
     map.on("click","trail-line", function(e){ trailPopup(e); });
-    ["park-icon","meter-dot","cafe-dot","fac-t","fac-m","fac-f","fac-h","post-dot","trail-line"].forEach(function(id){
+    ["park-icon","meter-dot","cafe-dot","fac-t","fac-m","fac-f","fac-h","fac-a","post-dot","trail-line"].forEach(function(id){
       map.on("mouseenter", id, function(){ map.getCanvas().style.cursor = "pointer"; });
       map.on("mouseleave", id, function(){ map.getCanvas().style.cursor = ""; });
     });
@@ -2533,7 +2537,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       .addTo(ST.map);
   }
 
-  var FACN = {t:"公共廁所", m:"地鐵站出入口", f:"油站", h:"醫院"};
+  var FACN = {t:"公共廁所", m:"地鐵站出入口", f:"油站", h:"醫院", a:"心臟去顫器"};
   var BRNAME = {shell:"Shell（蜆殼）", esso:"Esso（埃索）", caltex:"Caltex（加德士）",
                 sinopec:"Sinopec（中石化）", petrochina:"中石油", cnooc:"中海油", other:""};
   function facPopup(e){
@@ -2594,7 +2598,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     var fexpr = !f.length ? null : (f.length === 1 ? f[0] : ["all"].concat(f));
     map.setFilter("park-icon", fexpr); map.setFilter("park-halo", fexpr);
     /* 咪錶只收私家車位（運輸署 A 類），地圖唔使再按車種過濾 */
-    vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp);
+    vis("fac-t", TG.toilets); vis("fac-m", TG.mtr); vis("fac-f", TG.fuel); vis("fac-h", TG.hosp); vis("fac-a", TG.aed);
   }
   [["tg-parks","parks"],["tg-meters","meters"],["tg-cafes","cafes"],
    ["tg-free","free"],["tg-surface","surface"]].forEach(function(pair){
@@ -2631,7 +2635,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     var b = document.getElementById("pk-fac"), sub = document.getElementById("pk-fac-sub");
     if (!b || !sub) return;
     var pairs = [["tg-toilets","toilets","廁所"],["tg-mtr","mtr","地鐵出口"],
-                 ["tg-fuel","fuel","油站"],["tg-hosp","hosp","醫院"]];
+                 ["tg-fuel","fuel","油站"],["tg-hosp","hosp","醫院"],["tg-aed","aed","AED"]];
     var lbl = b.querySelector(".lbl"), sum = b.querySelector(".sub");
     function paint(){
       var on = [];
@@ -2640,7 +2644,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
         if (el) el.setAttribute("aria-pressed", TG[p[1]]);
         if (TG[p[1]]) on.push(p[2]);
       });
-      sum.textContent = on.length ? on.join(" · ") : "廁所 · 出口 · 油站 · 醫院";
+      sum.textContent = on.length ? on.join(" · ") : "廁所 · 出口 · 油站 · 醫院 · AED";
       lbl.textContent = (b.getAttribute("aria-expanded") === "true" ? "▾" : "▸") + " 設施";
     }
     b.addEventListener("click", function(){

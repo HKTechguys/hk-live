@@ -48,8 +48,9 @@ HK_POLY = [
 ]
 
 RULES = [("t", "amenity", "toilets"), ("m", "railway", "subway_entrance"),
-         ("f", "amenity", "fuel"), ("h", "amenity", "hospital")]
-LABEL = {"t": "公共廁所", "m": "地鐵站出入口", "f": "油站", "h": "醫院"}
+         ("f", "amenity", "fuel"), ("h", "amenity", "hospital"),
+         ("a", "emergency", "defibrillator")]
+LABEL = {"t": "公共廁所", "m": "地鐵站出入口", "f": "油站", "h": "醫院", "a": "AED"}
 
 # 邊境站豁免框（2026-12 加入）：羅湖站、落馬洲站站體完全在香港境內，但座標在多邊形
 # 北界（22.51–22.52）之外，被 inside() 連站帶出口一齊濾走。這裡只放兩個貼身方框，
@@ -283,6 +284,35 @@ def extra_of(tags, ty):
         if "AFCD" in op or "漁農" in op:
             return "漁護署"
         return ""
+    if ty == "h":
+        p = []
+        op = str(tags.get("operator:short:zh") or tags.get("operator") or "").strip()
+        if "醫院管理局" in op or "Hospital Authority" in op:
+            op = "醫管局"
+        elif "私家" in op or "Private" in op:
+            op = "私家醫院"
+        elif op:
+            # 只取中文段落，避免「醫院管理局 Hospital A」這類被硬切
+            zh = "".join(ch for ch in op if "\u4e00" <= ch <= "\u9fff")
+            op = zh[:14] if zh else op[:14]
+        if op:
+            p.append(op)
+        if tags.get("emergency") == "yes":
+            p.append("急症室")
+        return " · ".join(p)[:40]
+    if ty == "a":
+        p = []
+        if tags.get("indoor") == "yes":
+            p.append("室內")
+        if tags.get("level"):
+            p.append("L" + str(tags["level"]))
+        if tags.get("opening_hours") == "24/7":
+            p.append("24 小時")
+        if not p:
+            op = str(tags.get("operator") or "").strip()
+            if op:
+                p.append(op[:14])
+        return " · ".join(p)[:30]
     return str(tags.get("brand") or tags.get("operator") or "").strip()[:24]
 
 
@@ -356,7 +386,7 @@ def main():
         stats[ty] = keep
 
     items.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
-    counts = {"t": 0, "m": 0, "f": 0, "h": 0}
+    counts = {"t": 0, "m": 0, "f": 0, "h": 0, "a": 0}
     for it in items:
         counts[it[0]] += 1
 
