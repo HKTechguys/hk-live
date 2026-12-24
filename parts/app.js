@@ -1213,7 +1213,8 @@
   }
 
   /* ---------- cafe list ---------- */
-  var CF = {q:"", dist:"", shown:0, size:24, rows:[], park:false, mt:false, pc:{}, mc:{}};
+  var CF = {q:"", dist:"", shown:0, size:24, rows:[], park:false, mt:false, pc:{}, mc:{},
+            state:"loading", retry:false};
   /* 最近停車場／咪錶（直線 200 米內，緯度 111000 / 經度 103000 米估算） */
   var PKNEAR = 200;
   function nearPark(c){
@@ -1269,10 +1270,57 @@
     CF.mc[key] = res;
     return res;
   }
+  /* 只重拉 cafes：自動重試一次，或者用戶撳「撳此重試」 */
+  var CR = {busy:false};
+  function cafeUrl(){ return "data/cafes.json?h=" + Math.floor(Date.now() / 3600000) + "&r=" + Date.now(); }
+  function cafeApply(d){
+    ST.cafes = d.cafes || []; ST.cm = d;
+    CF.state = "ok"; CF.retry = false; CF.shown = 0; CF.pc = {}; CF.mc = {}; MI.cache = null;
+    applyStatics();
+  }
+  function cafeReload(){
+    if (CR.busy) return;
+    CR.busy = true; CF.retry = true;
+    var list = document.getElementById("cf-list"), cnt = document.getElementById("cf-count"),
+        sub = document.getElementById("cf-sub");
+    if (sub) sub.textContent = "重新載入咖啡資料…";
+    if (list) list.innerHTML = '<div class="cf-card" style="padding:20px 14px;text-align:center;color:#b9c7cb;font-size:13px">重新載入中…</div>';
+    if (cnt) cnt.textContent = "";
+    NET.request("cafes", cafeUrl(), {type:"json", timeout:20000, force:true, ttl:0}).then(function(d){
+      CR.busy = false;
+      if (!d || !(d.cafes && d.cafes.length)){ CF.retry = false; CF.state = "fail"; renderCafes(); return; }
+      cafeApply(d);
+    }, function(){
+      CR.busy = false; CF.retry = false; CF.state = "fail"; renderCafes();
+    });
+  }
+  function cafeRetryLater(){ setTimeout(function(){ if (!ST.cafes.length) cafeReload(); }, 900); }
+
   function renderCafes(){
     var list = document.getElementById("cf-list");
     var cnt = document.getElementById("cf-count");
     var more = document.getElementById("cf-more");
+    if (!ST.cafes.length){
+      /* 冇資料：分「載入中」同「載入失敗」兩種，失敗要俾人撳重試 */
+      more.style.display = "none";
+      cnt.textContent = "";
+      if (CF.state === "fail"){
+        var sub = document.getElementById("cf-sub");
+        if (sub) sub.textContent = "咖啡資料載入失敗 · 網絡回復後撳重試";
+        if (!CF.retry){
+          list.innerHTML = '<div class="cf-card" style="padding:20px 14px;text-align:center;line-height:1.7">'
+            + '<div style="font-size:13px;color:#b9c7cb">咖啡資料載入失敗<br>（網絡唔穩或檔案下載超時）</div>'
+            + '<button id="cf-retry" type="button" style="margin-top:12px;padding:9px 20px;border-radius:999px;'
+            + 'border:1px solid #54d8c4;background:rgba(84,216,196,.12);color:#54d8c4;font-size:13px;cursor:pointer">'
+            + '撳此重試</button></div>';
+          var rb = document.getElementById("cf-retry");
+          if (rb) rb.addEventListener("click", cafeReload);
+        }
+      } else {
+        list.innerHTML = "";
+      }
+      return;
+    }
     var v = CF.q.trim().toLowerCase();
     CF.rows = ST.cafes.filter(function(c){
       if (CF.dist && c.d !== CF.dist) return false;
@@ -2063,32 +2111,38 @@
 
   function loadData(){
     var bust = "?t=" + Date.now();
+    /* 靜態檔（cafes／trails／facilities／park_type）用「每小時一個網址」+ 正常 HTTP 快取：
+       可以走 304，唔使每次開站／每 5 分鐘輪詢都落 189 KB。 */
+    var sbust = "?h=" + Math.floor(Date.now() / 3600000);
     var my = ++LD.seq;
     return NET.batch([
       {key:"meters", url:"data/meters.json"+bust, type:"json", timeout:15000, ttl:240000},
       {key:"snap", url:"data/park_snap.json"+bust, type:"json", timeout:12000, ttl:240000},
-      {key:"cafes", url:"data/cafes.json"+bust, type:"json", timeout:15000, ttl:240000},
-      {key:"trails", url:"data/trails.json"+bust, type:"json", timeout:15000, ttl:240000},
-      {key:"facilities", url:"data/facilities.json"+bust, type:"json", timeout:15000, ttl:240000},
-      {key:"parktype", url:"data/park_type.json"+bust, type:"json", timeout:15000, ttl:1800000}
+      {key:"cafes", url:"data/cafes.json"+sbust, type:"json", timeout:20000, ttl:240000, cache:"default"},
+      {key:"trails", url:"data/trails.json"+sbust, type:"json", timeout:15000, ttl:240000, cache:"default"},
+      {key:"facilities", url:"data/facilities.json"+sbust, type:"json", timeout:15000, ttl:240000, cache:"default"},
+      {key:"parktype", url:"data/park_type.json"+sbust, type:"json", timeout:15000, ttl:1800000, cache:"default"}
     ], {onEach: function(r){
       if (my !== LD.seq) return;            /* 已經有更新一輪，舊結果唔套 */
       var d = r.data;
       if (!d) return;
       if (r.key === "meters"){ ST.meters = mxExp(d.spaces || [], d.st || [], d.di || []); ST.mm = d; }
       else if (r.key === "snap"){ ST.snapV = d.v || {}; ST.snapAt = d.last_update || d.generated || ""; snapFill(); }
-      else if (r.key === "cafes"){ ST.cafes = d.cafes || []; ST.cm = d; }
+      else if (r.key === "cafes"){ ST.cafes = d.cafes || []; ST.cm = d; if (ST.cafes.length) CF.state = "ok"; }
       else if (r.key === "trails"){ ST.trails = d.trails || []; ST.posts = d.posts || []; ST.tm = d; }
       else if (r.key === "facilities"){ ST.fac = d.items || []; ST.fm = d; }
       else if (r.key === "parktype"){ ST.ptype = d.ids || {}; }
       MI.cache = null; CF.pc = {}; CF.mc = {};
       applyStaticsSoon();
     }}).then(function(R){
+      /* cafes 一次拉唔到就自動重試一次，唔想成塊咖啡面板靜靜空白 */
+      if (R && R.cafes && !R.cafes.ok && !(ST.cafes && ST.cafes.length)) cafeRetryLater();
       return R;
     }).catch(function(){
       document.getElementById("s-time").textContent = "資料載入失敗（請用 http 伺服器開啟）";
       document.getElementById("cf-sub").textContent = "資料載入失敗";
       document.getElementById("tr-sub").textContent = "資料載入失敗";
+      CF.state = "fail"; renderCafes();
     });
   }
 
