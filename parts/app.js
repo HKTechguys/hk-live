@@ -435,7 +435,8 @@
   function cafesFC(){
     return {type:"FeatureCollection", features:(ST.cafes||[]).map(function(c){
       return {type:"Feature", geometry:{type:"Point", coordinates:[c.lo,c.la]},
-        properties:{n:c.n, a:c.a, d:c.d, h:c.h, x:c.x, u:c.u, t:c.t, s:c.s}};
+        properties:{n:c.n, z:c.z, a:c.a, d:c.d, h:c.h, u:c.u, t:c.t, s:c.s,
+                    f:c.f||[], pl:c.pl, pm:c.pm, px:c.px}};
     })};
   }
   function facilitiesFC(){
@@ -866,14 +867,22 @@
       .addTo(ST.map);
   }
 
+  var CAFE_PRICE = ["", "$", "$$", "$$$", "$$$$"];
+  function cafeFacts(c){
+    var out = [];
+    if (typeof c.pl === "number" && c.pl > 0) out.push(CAFE_PRICE[c.pl] || "");
+    if (c.f && c.f.length) out.push(c.f.join(" · "));
+    return out.filter(Boolean).join("　｜　");
+  }
   function cafePopup(e){
     var c = e.features[0].properties, lnglat = e.features[0].geometry.coordinates;
+    var facts = cafeFacts(c);
     new maplibregl.Popup({maxWidth:"310px"}).setLngLat(lnglat)
-      .setHTML('<div class="pp"><h4>'+esc(c.n)+'</h4>'
+      .setHTML('<div class="pp"><h4>'+(c.z ? esc(c.z)+' <span style="font-size:11px;color:#8fa3ad;font-weight:400">'+esc(c.n)+'</span>' : esc(c.n))+'</h4>'
         + '<div class="sub">'+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div>'
         + (c.h ? '<div class="row"><span>營業時間</span><span>'+esc(c.h)+'</span></div>' : "")
         + (c.t ? '<div class="row"><span>電話</span><span>'+esc(c.t)+'</span></div>' : "")
-        + '<div class="x" style="margin-top:8px;color:#b9c7cb;font-size:11.5px;line-height:1.6">'+esc(c.x||"")+'</div>'
+        + (facts ? '<div style="margin-top:8px;color:#54d8c4;font-size:11.5px;line-height:1.6">'+esc(facts)+'</div>' : "")
         + '<a href="'+esc(c.u)+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;'
         + 'font-size:11px;color:#54d8c4">查看原始頁面 →</a>'
         + actBtns((c.a ? c.a : c.d) || c.n, lnglat[1], lnglat[0]) + '</div>')
@@ -1345,13 +1354,15 @@
       var np = nearPark(c), nm = nearMeters(c);
       return '<div class="cf-card">'
         + '<div class="cf-head"><div class="cf-mono">'+mono+'</div>'
-        + '<div class="t"><h3>'+esc(c.n)+'</h3>'
-        + '<div class="sub">'+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div></div></div>'
+        + '<div class="t"><h3>'+esc(c.z || c.n)+'</h3>'
+        + '<div class="sub">'+esc(c.n && c.z ? c.n+" · " : "")+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div></div></div>'
         + (np ? '<div class="cf-park">🅿 '+esc(np.n)+' · 約 '+np.d+' 米</div>' : "")
         + (nm ? '<div class="cf-park mt">⏱ 咪錶 '+nm.n+' 個 · 最近約 '+nm.d+' 米'
             + (nm.vac ? ' · <b>現時 '+nm.vac+' 個有位</b>' : nm.unk === nm.n ? ' · 暫無讀數' : ' · 現時全滿')+'</div>' : "")
         + (c.h ? '<div class="cf-hours">'+esc(c.h)+'</div>' : "")
-        + (c.x ? '<div class="cf-x">'+esc(c.x)+'</div>' : "")
+        + ((c.pl > 0 || (c.f && c.f.length)) ? '<div class="cf-x">'
+            + (c.pl > 0 ? '<b>'+CAFE_PRICE[c.pl]+'</b>' + (c.f && c.f.length ? "　" : "") : "")
+            + esc((c.f||[]).join(" · ")) + '</div>' : "")
         + '<div class="cf-actions">'
         + '<button data-i="'+esc(c.s)+'">在地圖看</button>'
         + '<button data-copy="'+esc(c.a || c.n)+'">複製地址</button>'
@@ -2053,7 +2064,7 @@
       });
     }
     var cfSub = document.getElementById("cf-sub"), oc = document.getElementById("open-cafe");
-    if (cfSub && cf.length) cfSub.textContent = cf.length + " 間咖啡店 · 事實欄位＋原文節錄 · 不含照片與標誌";
+    if (cfSub && cf.length) cfSub.textContent = cf.length + " 間咖啡店 · 只列事實欄位 · 不含照片、標誌與原文節錄";
     if (oc && cf.length) oc.textContent = "Cafe " + cf.length;
     var km = 0; tr.forEach(function(t){ km += NET.num(t.len, 0); });
     var tn = document.getElementById("tr-n"); if (tn) tn.textContent = tr.length;

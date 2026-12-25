@@ -18,6 +18,45 @@ UA = "hk-live-cafe-refresh/1.0 (+https://hktechguys.github.io/hk-live/)"
 HKT = timezone(timedelta(hours=8))
 
 NEW_CAP = 40  # 每次最多補幾多間新店嘅 detail 頁
+HOURS_FILL_ONLY = True  # True=只補「確認」／空白嘅營業時間，保留人手寫好嘅字串（少 diff）
+#                        False=全部用 API 分鐘碼重新格式化（更完整，會列出休息日，但會改 100+ 行）
+DAY_ZH = ["一", "二", "三", "四", "五", "六", "日"]  # 跟站內既有寫法：星期一至六 / 星期二至日
+BLOCKLIST = os.path.join(ROOT, "data", "blocklist.json")
+
+# 設施標籤：自家措辭（只表達「有／冇」呢個事實，唔照抄上游字眼）
+FEAT_LABEL = {
+    "roastery": "自家烘焙",
+    "beans": "有售咖啡豆",
+    "flight": "手沖品鑑套裝",
+    "bar": "吧枱座位",
+    "laptop": "可帶電腦工作",
+    "wifi": "Wi-Fi",
+    "sockets": "有電源插座",
+    "accessible": "無障礙出入口",
+    "pets": "寵物可入",
+    "outdoor": "戶外座位",
+    "decaf": "有低因選擇",
+    "food": "有輕食正餐",
+    "takeaway": "以外賣為主",
+    "class": "有咖啡課程",
+}
+
+
+def features(rec, base):
+    """回傳自家措辭嘅設施標籤陣列；上游冇 f 就沿用舊值。"""
+    raw = rec.get("f")
+    if isinstance(raw, list):
+        return [FEAT_LABEL[k] for k in sorted(raw) if k in FEAT_LABEL]
+    return base.get("f", [])
+
+
+def load_blocklist():
+    """data/blocklist.json = {"removed": ["slug", ...]}，收到要求即加，下次 build 即消失。"""
+    try:
+        with open(BLOCKLIST, encoding="utf-8") as fh:
+            return set(json.load(fh).get("removed") or [])
+    except (FileNotFoundError, ValueError):
+        return set()
 
 
 def get(url, timeout=25):
@@ -56,7 +95,30 @@ def hours_text(code):
         if vals[0] != "休息" and vals[5] == "休息":
             return "星期一至五 %s" % vals[0]
         return "星期一至五 %s · 星期六至日 %s" % (vals[0], vals[5])
-    return None  # 太複雜就唔覆蓋舊值
+
+    # 仲有零星組合（例如星期五至日唔同、中間有一日休息）：按連續相同日子分組照寫，
+    # 全部由上面 7 段分鐘碼算出，唔靠舊值，亦唔會再跌落「確認」。
+    groups, i = [], 0
+    while i < 7:
+        j = i
+        while j + 1 < 7 and vals[j + 1] == vals[i]:
+            j += 1
+        groups.append((i, j, vals[i]))
+        i = j + 1
+    bits = []
+    for a, b, v in groups:
+        label = "星期" + DAY_ZH[a] if a == b else "星期" + DAY_ZH[a] + "至" + DAY_ZH[b]
+        bits.append("%s %s" % (label, v))
+    return " · ".join(bits)
+
+
+def picked_hours(rec, base):
+    """營業時間：HOURS_FILL_ONLY 時只補『確認』／空白，其餘保留人手寫好嘅字串。"""
+    new = hours_text(rec.get("h"))
+    cur = (base.get("h") or "").strip()
+    if HOURS_FILL_ONLY and cur and cur != "確認":
+        return cur
+    return new or cur
 
 
 def district(slug):
@@ -101,8 +163,6 @@ def detail(slug):
                     out.setdefault("a", addr)
                 if isinstance(o.get("telephone"), str):
                     out.setdefault("t", o["telephone"])
-                if isinstance(o.get("description"), str):
-                    out.setdefault("x", re.sub(r"<[^>]+>", "", o["description"]).strip()[:180])
     return {k: v for k, v in out.items() if v}
 
 
@@ -116,8 +176,10 @@ def main():
     old = json.load(open(OUT, encoding="utf-8"))
     olds = {c.get("s") or c.get("u", "").rstrip("/").split("/")[-1]: c for c in old.get("cafes", [])}
 
-    fresh, added, dropped, changed = [], [], [], 0
+    fresh, added, dropped, changed, enriched = [], [], [], 0, 0
     new_left = NEW_CAP
+    removed = load_blocklist()
+    recs = [r for r in recs if r.get("s") not in removed]
     for rec in recs:
         slug = rec.get("s")
         if not slug:
@@ -128,7 +190,7 @@ def main():
             "a": "", "d": district(rec.get("a")),
             "la": rec.get("la"), "lo": rec.get("ln"),
             "t": "", "p": "", "h": hours_text(rec.get("h")) or "",
-            "x": "", "u": DETAIL + slug,
+            "u": DETAIL + slug,
         }
         if slug not in olds:
             added.append(slug)
@@ -148,14 +210,17 @@ def main():
         item = {
             "s": slug,
             "n": rec.get("e") or rec.get("z") or base.get("n") or slug,
+            "z": rec.get("z") or base.get("z", ""),
             "a": base.get("a", ""),
             "d": district(rec.get("a")) or base.get("d", ""),
             "la": coord(rec.get("la"), base.get("la")),
             "lo": coord(rec.get("ln"), base.get("lo")),
             "t": base.get("t", ""),
             "p": price(rec) or base.get("p", ""),
-            "h": hours_text(rec.get("h")) or base.get("h", ""),
-            "x": base.get("x", ""),
+            "pl": rec.get("p") if isinstance(rec.get("p"), int) else base.get("pl"),
+            "f": features(rec, base),
+            "gp": rec.get("g") or base.get("gp", ""),
+            "h": picked_hours(rec, base),
             "u": DETAIL + slug,
         }
         if olds.get(slug):
@@ -163,6 +228,9 @@ def main():
             after = {k: item[k] for k in ("n", "h", "d", "la", "lo", "p")}
             if before != after:
                 changed += 1
+            if ({k: olds[slug].get(k) for k in ("z", "f", "gp", "pl")}
+                    != {k: item[k] for k in ("z", "f", "gp", "pl")}):
+                enriched += 1
         fresh.append(item)
 
     for slug in olds:
@@ -176,8 +244,9 @@ def main():
         "cafes": fresh,
     }
 
-    print("api=%d old=%d new=%d added=%d dropped=%d changed=%d" %
-          (len(recs), len(old.get("cafes", [])), len(fresh), len(added), len(dropped), changed))
+    print("api=%d old=%d new=%d added=%d dropped=%d changed=%d enriched=%d blocklisted=%d" %
+          (len(recs), len(old.get("cafes", [])), len(fresh), len(added), len(dropped),
+           changed, enriched, len(removed)))
     if added:
         print("added:", ", ".join(added[:10]))
     if dropped:
@@ -185,7 +254,8 @@ def main():
 
     if dry:
         return
-    if not changed and not added and not dropped:
+    same_schema = (set(fresh[0].keys()) == set((old.get("cafes") or [{}])[0].keys())) if fresh and old.get("cafes") else False
+    if not changed and not added and not dropped and same_schema:
         print("no change")
         return
     with open(OUT, "w", encoding="utf-8") as fh:

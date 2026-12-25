@@ -1121,7 +1121,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     <div class="cf-list" id="cf-list"></div>
     <button class="cf-more" id="cf-more">顯示更多</button>
     <div class="cf-note">
-      資料為事實欄位（店名／地址／座標／營業時間）＋原文節錄 1–2 句，每張卡連回原站。
+      資料只取事實欄位（店名／地址／座標／電話／營業時間／價位／設施有無），每張卡連回原站。
       <b>不含照片、不含店舖標誌</b>。營業時間以店舖公布為準，出發前請再確認。
     </div>
   </div>
@@ -1184,8 +1184,15 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       <li>每張 Cafe 卡自動顯示兩個 badge：<b>🅿 最近停車場</b>（名＋距離）、<b>⏱ 200 米內咪錶</b>（數量＋最近距離＋現時有位數）。</li>
       <li>兩個獨立 toggle：<b>「🅿 200 米內停車場」</b>、<b>「⏱ 200 米內咪錶」</b>。兩個同開＝有停車場<b>或</b>有咪錶；只開一個＝必須有該項。</li>
       <li>搵咖啡店前先睇泊車，唔使兜冤枉路。</li>
-      <li><b>資料來源</b>：店名、地址、電話、營業時間、簡介嚟自 <b>Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）</b>，本 App 只轉載並加上泊車資訊，內容以店家最新公布為準。</li>
-      <li><b>每日 09:00 自動更新</b>：由該站官方 API 重取店名、座標、區份、營業時間、價格區間；新開店自動加入、結業店自動移除（地址／電話沿用上次抓落嘅值）。</li>
+      <li><b>資料來源（只取事實）</b>：店名（中英）、地址、座標、電話、營業時間、價錢、設施有無，全部取自 <b>Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）</b> 公開 API；本 App 只收錄呢類事實欄位，加上泊車資訊，內容以店家最新公布為準。</li>
+      <li><b>每日 09:00 自動更新</b>：由該站官方 API 重取店名、座標、區份、營業時間、價格區間、設施標籤；新開店自動加入、結業店自動移除（地址／電話沿用上次抓落嘅值）。</li>
+    </ul>
+
+    <h3 class="wn-h">⑤a 資料更正與下架</h3>
+    <ul class="wn-list">
+      <li>本 App 收錄嘅 Cafe 資料屬<b>公開事實</b>（店名、地址、電話、營業時間、價錢、設施有無），冇轉載第三方文章、照片或標誌。</li>
+      <li>任何店家或權利人如認為資料有誤、過時，或<b>不希望被收錄</b>，請到 <b><a href="https://github.com/HKTechguys/hk-live/issues/new" target="_blank" rel="noopener">GitHub 開一個 issue</a></b> 並寫上店名或本頁連結，<b>48 小時內更正或整筆移除，毋須理由</b>。</li>
+      <li>移除後該店即時由地圖、清單與搜尋結果消失，並記錄在 <code>data/blocklist.json</code>，之後自動更新亦不會再加入。</li>
     </ul>
 
     <h3 class="wn-h">⑥ 山徑 · 167 段＋標距柱</h3>
@@ -1230,7 +1237,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       <li><b>公眾假期</b>：香港特別行政區政府（1823／data.gov.hk）。</li>
       <li><b>停車場即時空位、收費原文、路邊咪錶</b>：運輸署「香港出行易」DRSS（hkemobility.gov.hk）及 data.gov.hk。</li>
       <li><b>停車場收費補充</b>：領展 LinkHK（linkhk.com）、越秀商場停車場（yuexiuaptparking.com）、港鐵（mtr.com.hk）、信和商場官網（tmtp.com.hk／citywalk.com.hk／goldcoastpiazza.com.hk）、第三方參考價（parkinglothk 等，popup 標「非官方」），以及用戶回報。</li>
-      <li><b>Cafe</b>：Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）——店名、地址、電話、營業時間、簡介由該站整理。</li>
+      <li><b>Cafe</b>：Quality Life Coffee 咖啡店目錄（cafe.qualitylife.coffee）——店名、地址、電話、營業時間、價錢、設施有無取自該站公開 API（事實欄位）；本 App 冇轉載該站文章、照片或標誌。更正／下架見上「⑤a」。</li>
       <li><b>山徑、標距柱</b>：漁農自然護理署遠足徑資料（hiking.gov.hk）。</li>
       <li><b>地圖底圖</b>：© OpenStreetMap contributors。</li>
       <li><b>設施圖層</b>（公共廁所／地鐵站出入口／油站／醫院／AED）：© OpenStreetMap contributors，ODbL 1.0 授權；由 Overpass API 每週抓取，只顯示名稱與位置。急症室標記與 AED 只作位置參考，緊急情況請即打 999。</li>
@@ -2108,7 +2115,8 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
   function cafesFC(){
     return {type:"FeatureCollection", features:(ST.cafes||[]).map(function(c){
       return {type:"Feature", geometry:{type:"Point", coordinates:[c.lo,c.la]},
-        properties:{n:c.n, a:c.a, d:c.d, h:c.h, x:c.x, u:c.u, t:c.t, s:c.s}};
+        properties:{n:c.n, z:c.z, a:c.a, d:c.d, h:c.h, u:c.u, t:c.t, s:c.s,
+                    f:c.f||[], pl:c.pl, pm:c.pm, px:c.px}};
     })};
   }
   function facilitiesFC(){
@@ -2539,14 +2547,22 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       .addTo(ST.map);
   }
 
+  var CAFE_PRICE = ["", "$", "$$", "$$$", "$$$$"];
+  function cafeFacts(c){
+    var out = [];
+    if (typeof c.pl === "number" && c.pl > 0) out.push(CAFE_PRICE[c.pl] || "");
+    if (c.f && c.f.length) out.push(c.f.join(" · "));
+    return out.filter(Boolean).join("　｜　");
+  }
   function cafePopup(e){
     var c = e.features[0].properties, lnglat = e.features[0].geometry.coordinates;
+    var facts = cafeFacts(c);
     new maplibregl.Popup({maxWidth:"310px"}).setLngLat(lnglat)
-      .setHTML('<div class="pp"><h4>'+esc(c.n)+'</h4>'
+      .setHTML('<div class="pp"><h4>'+(c.z ? esc(c.z)+' <span style="font-size:11px;color:#8fa3ad;font-weight:400">'+esc(c.n)+'</span>' : esc(c.n))+'</h4>'
         + '<div class="sub">'+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div>'
         + (c.h ? '<div class="row"><span>營業時間</span><span>'+esc(c.h)+'</span></div>' : "")
         + (c.t ? '<div class="row"><span>電話</span><span>'+esc(c.t)+'</span></div>' : "")
-        + '<div class="x" style="margin-top:8px;color:#b9c7cb;font-size:11.5px;line-height:1.6">'+esc(c.x||"")+'</div>'
+        + (facts ? '<div style="margin-top:8px;color:#54d8c4;font-size:11.5px;line-height:1.6">'+esc(facts)+'</div>' : "")
         + '<a href="'+esc(c.u)+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;'
         + 'font-size:11px;color:#54d8c4">查看原始頁面 →</a>'
         + actBtns((c.a ? c.a : c.d) || c.n, lnglat[1], lnglat[0]) + '</div>')
@@ -3018,13 +3034,15 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       var np = nearPark(c), nm = nearMeters(c);
       return '<div class="cf-card">'
         + '<div class="cf-head"><div class="cf-mono">'+mono+'</div>'
-        + '<div class="t"><h3>'+esc(c.n)+'</h3>'
-        + '<div class="sub">'+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div></div></div>'
+        + '<div class="t"><h3>'+esc(c.z || c.n)+'</h3>'
+        + '<div class="sub">'+esc(c.n && c.z ? c.n+" · " : "")+esc(c.d||"")+(c.a ? " · "+esc(c.a) : "")+'</div></div></div>'
         + (np ? '<div class="cf-park">🅿 '+esc(np.n)+' · 約 '+np.d+' 米</div>' : "")
         + (nm ? '<div class="cf-park mt">⏱ 咪錶 '+nm.n+' 個 · 最近約 '+nm.d+' 米'
             + (nm.vac ? ' · <b>現時 '+nm.vac+' 個有位</b>' : nm.unk === nm.n ? ' · 暫無讀數' : ' · 現時全滿')+'</div>' : "")
         + (c.h ? '<div class="cf-hours">'+esc(c.h)+'</div>' : "")
-        + (c.x ? '<div class="cf-x">'+esc(c.x)+'</div>' : "")
+        + ((c.pl > 0 || (c.f && c.f.length)) ? '<div class="cf-x">'
+            + (c.pl > 0 ? '<b>'+CAFE_PRICE[c.pl]+'</b>' + (c.f && c.f.length ? "　" : "") : "")
+            + esc((c.f||[]).join(" · ")) + '</div>' : "")
         + '<div class="cf-actions">'
         + '<button data-i="'+esc(c.s)+'">在地圖看</button>'
         + '<button data-copy="'+esc(c.a || c.n)+'">複製地址</button>'
@@ -3726,7 +3744,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
       });
     }
     var cfSub = document.getElementById("cf-sub"), oc = document.getElementById("open-cafe");
-    if (cfSub && cf.length) cfSub.textContent = cf.length + " 間咖啡店 · 事實欄位＋原文節錄 · 不含照片與標誌";
+    if (cfSub && cf.length) cfSub.textContent = cf.length + " 間咖啡店 · 只列事實欄位 · 不含照片、標誌與原文節錄";
     if (oc && cf.length) oc.textContent = "Cafe " + cf.length;
     var km = 0; tr.forEach(function(t){ km += NET.num(t.len, 0); });
     var tn = document.getElementById("tr-n"); if (tn) tn.textContent = tr.length;
