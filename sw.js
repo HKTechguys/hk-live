@@ -4,7 +4,7 @@
    3. 雷達圖 cache-first：天文台 URL 帶時間戳＝內容不可變，重開唔使再食 105 KB/格
    改前端就 bump VER 一次。 */
 var PUSH_API = "https://hk-live-push.hklive.workers.dev";
-var VER = "v3";
+var VER = "v4";
 var SHELL = "hk-shell-" + VER, DATA = "hk-data-" + VER, PIC = "hk-pic-" + VER;
 var SHELL_FILES = ["./", "./index.html", "./manifest.json",
   "./icon-192.png", "./icon-512.png", "./icon-180.png", "./favicon-32.png"];

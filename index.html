@@ -2116,7 +2116,7 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
     return {type:"FeatureCollection", features:(ST.cafes||[]).map(function(c){
       return {type:"Feature", geometry:{type:"Point", coordinates:[c.lo,c.la]},
         properties:{n:c.n, z:c.z, a:c.a, d:c.d, h:c.h, u:c.u, t:c.t, s:c.s,
-                    f:c.f||[], pl:c.pl, pm:c.pm, px:c.px}};
+                    fx:(c.f||[]).join(" · "), pl:c.pl, pm:c.pm, px:c.px}};
     })};
   }
   function facilitiesFC(){
@@ -2551,7 +2551,9 @@ setInterval(()=>load(URL_NOW, renderNow, "now"), 300000);
   function cafeFacts(c){
     var out = [];
     if (typeof c.pl === "number" && c.pl > 0) out.push(CAFE_PRICE[c.pl] || "");
-    if (c.f && c.f.length) out.push(c.f.join(" · "));
+    // maplibre 經 worker 傳遞時會把陣列屬性轉成字串，故一律用已 join 好的 fx 欄
+    var fx = (typeof c.fx === "string") ? c.fx : (Array.isArray(c.f) ? c.f.join(" · ") : (c.f || ""));
+    if (fx) out.push(fx);
     return out.filter(Boolean).join("　｜　");
   }
   function cafePopup(e){
